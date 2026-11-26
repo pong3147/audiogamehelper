@@ -74,11 +74,15 @@ class SmtpMailer(BaseMailer):
         self.user = user or os.getenv("SMTP_USER", "")
         self.password = password or os.getenv("SMTP_PASSWORD", "")
         self.from_email = from_email or os.getenv("DIGEST_FROM_EMAIL") or self.user
-        self.to_email = to_email or os.getenv("DIGEST_TO_EMAIL", "")
+        self.to_email = (
+            to_email
+            or os.getenv("DIGEST_TO_EMAIL")
+            or os.getenv("RECEIVER_EMAIL", "")
+        )
 
         if not self.user or not self.password or not self.to_email:
             raise ValueError(
-                "SMTP_USER, SMTP_PASSWORD, and DIGEST_TO_EMAIL environment variables are required."
+                "SMTP_USER, SMTP_PASSWORD, and DIGEST_TO_EMAIL (or RECEIVER_EMAIL) environment variables are required."
             )
 
     def send(

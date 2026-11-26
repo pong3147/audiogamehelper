@@ -169,6 +169,58 @@ class TestMainPipeline(unittest.TestCase):
                 "2026-11-26T10:30:00+00:00",
             )
 
+    def test_sends_session_alert_email_and_preserves_db_on_403_block(self) -> None:
+        config = {
+            "forum": {"base_url": BASE_URL, "max_pages_per_forum": 3},
+            "watchlist": [],
+            "forums": [{"id": 25, "key": "new_releases", "name": "New Releases Room"}],
+        }
+
+        class _BlockedFetcher:
+            def fetch(self, url: str) -> str:
+                raise RuntimeError(
+                    f"Blocked by anti-bot challenge (status=403, title='just a moment...') for {url}"
+                )
+
+        mailer = MemoryMailer()
+        summarizer = FakeSummarizer()
+
+        with StateDB(":memory:") as db:
+            db.update_forum_state(25, "2026-11-26T10:00:00+00:00", seeded=True)
+            db.upsert_topic(
+                topic_id=61095,
+                forum_id=25,
+                title="Audio Truck Simulator",
+                reply_count=22,
+                last_post_id=1009285,
+                last_post_at="2026-11-26T09:00:00+00:00",
+                last_poster="bryant",
+                last_seen_post_id=1009285,
+            )
+
+            with self.assertRaises(RuntimeError):
+                run_digest(
+                    config=config,
+                    db=db,
+                    fetcher=_BlockedFetcher(),  # type: ignore[arg-type]
+                    summarizer=summarizer,
+                    mailer=mailer,
+                    now=datetime(2026, 11, 27, 0, 0, 0, tzinfo=timezone.utc),
+                )
+
+            stored = db.get_topic(61095)
+            assert stored is not None
+            self.assertEqual(stored.last_seen_post_id, 1009285)
+            self.assertEqual(
+                db.get_forum_state(25).last_checked_at,
+                "2026-11-26T10:00:00+00:00",
+            )
+            self.assertEqual(len(mailer.sent_digests), 1)
+            alert = mailer.sent_digests[0]
+            self.assertEqual(alert.subject, "[AudioGames 알림] 크롬 세션 재확인이 필요합니다")
+            self.assertIn("refresh_session.ps1", alert.text_body)
+            self.assertIn("403", alert.text_body)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import html
 import os
 from datetime import datetime
 from pathlib import Path
@@ -36,6 +37,65 @@ def load_config(config_path: str | Path = "config.yaml") -> dict[str, Any]:
     """Load YAML configuration."""
     with Path(config_path).open("r", encoding="utf-8") as f:
         return yaml.safe_load(f)
+
+
+def _is_access_error(exc: Exception) -> bool:
+    """Return True if an exception indicates a 403 / anti-bot session block."""
+    msg = str(exc).lower()
+    if "403" in msg or "anti-bot" in msg or "just a moment" in msg or "forbidden" in msg:
+        return True
+    response = getattr(exc, "response", None)
+    if response is not None and getattr(response, "status_code", None) in {401, 403}:
+        return True
+    return False
+
+
+def _build_session_alert_digest(error: Exception) -> RenderedDigest:
+    """Build a concise screen-reader-friendly alert email for expired Chrome sessions."""
+    subject = "[AudioGames 알림] 크롬 세션 재확인이 필요합니다"
+    err_text = str(error)
+    recovery_cmd = "powershell -ExecutionPolicy Bypass -File scripts\\refresh_session.ps1"
+
+    text_body = "\n".join(
+        [
+            "AudioGames 포럼 수집 중 접근이 차단되어 크롬 세션 재확인이 필요합니다.",
+            "기존 DB 확인 위치(last_seen_post_id)는 변경하지 않고 안전하게 중단했습니다.",
+            "",
+            f"오류 내용: {err_text}",
+            "",
+            "복구 방법:",
+            "1. 아래 복구 스크립트를 실행해 크롬 창에서 게시판을 1회 확인하세요.",
+            f"   {recovery_cmd}",
+            "2. 확인 후 터미널에서 Enter를 누르면 세션을 저장하고 다이제스트를 다시 실행합니다.",
+        ]
+    )
+
+    html_body = "\n".join(
+        [
+            "<!DOCTYPE html>",
+            '<html lang="ko">',
+            "<head><meta charset=\"utf-8\"><title>" + html.escape(subject) + "</title></head>",
+            "<body>",
+            "<h1>크롬 세션 재확인이 필요합니다</h1>",
+            "<p>AudioGames 포럼 수집 중 접근이 차단되어 작업을 중단했습니다. "
+            "DB의 마지막 확인 위치는 변경되지 않았습니다.</p>",
+            f"<p><strong>오류 내용:</strong> {html.escape(err_text)}</p>",
+            "<h2>복구 방법</h2>",
+            "<ol>",
+            f"<li>복구 스크립트 실행: <code>{html.escape(recovery_cmd)}</code></li>",
+            "<li>열리는 크롬 창에서 게시판 접속을 확인한 뒤 터미널에서 Enter를 눌러 저장하세요.</li>",
+            "</ol>",
+            "</body>",
+            "</html>",
+        ]
+    )
+
+    return RenderedDigest(
+        subject=subject,
+        html_body=html_body,
+        text_body=text_body,
+        audio_script_text=text_body,
+    )
 
 
 def run_digest(
@@ -75,14 +135,24 @@ def run_digest(
         forum_name = str(forum["name"])
         forum_url = forum.get("url")
 
-        scan_result = scanner.scan_forum(
-            forum_id,
-            forum_name,
-            forum_url=str(forum_url) if forum_url else None,
-            force_seed=is_initial_seed,
-            commit=is_initial_seed,
-            now=now,
-        )
+        try:
+            scan_result = scanner.scan_forum(
+                forum_id,
+                forum_name,
+                forum_url=str(forum_url) if forum_url else None,
+                force_seed=is_initial_seed,
+                commit=is_initial_seed,
+                now=now,
+            )
+        except Exception as exc:
+            if _is_access_error(exc):
+                if not dry_run and mailer is not None:
+                    try:
+                        mailer.send(_build_session_alert_digest(exc))
+                        print("Sent session re-verification alert email.")
+                    except Exception as mail_exc:  # pragma: no cover
+                        print(f"Failed to send session alert email: {mail_exc}")
+            raise
 
         if scan_result.is_seed_run:
             continue
@@ -198,7 +268,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     ):
         is_initial_seed = seed_mode or not db.is_any_forum_seeded()
         summarizer = None if is_initial_seed else GeminiSummarizer()
-        mailer = None if (is_initial_seed or args.dry_run) else SmtpMailer()
+        mailer: Optional[BaseMailer] = None
+        if not args.dry_run:
+            try:
+                mailer = SmtpMailer()
+            except ValueError:
+                if not is_initial_seed:
+                    raise
 
         run_digest(
             config=config,
