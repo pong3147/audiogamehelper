@@ -39,6 +39,8 @@ jobs:
 
       - name: Run digest pipeline
         env:
+          FETCHER_TYPE: ${{ vars.FETCHER_TYPE || 'curl_cffi' }}
+          FETCH_PROXY_URL: ${{ secrets.FETCH_PROXY_URL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}

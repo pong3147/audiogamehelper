@@ -16,19 +16,23 @@ watchlist:
   - "Korean"
 
 forums:
-  - id: 27
+  - id: 25
     key: "new_releases"
     name: "New Releases Room"
+    url: "https://forum.audiogames.net/forum/25/new-releases-room/"
     description: "신작 게임 출시 및 업데이트 소식"
-  - id: 32
+  - id: 31
     key: "playtesting"
     name: "Playtesting"
+    url: "https://forum.audiogames.net/forum/31/play-testing/"
     description: "베타 테스트 및 버그 피드백"
-  - id: 26
+  - id: 28
     key: "developers"
-    name: "Developers Forum"
+    name: "Developers Room"
+    url: "https://forum.audiogames.net/forum/28/developers-room/"
     description: "게임 개발, 엔진, 접근성 API 논의"
-  - id: 1
+  - id: 6
     key: "general"
-    name: "General Discussion"
+    name: "General Game Discussion"
+    url: "https://forum.audiogames.net/forum/6/general-game-discussion/"
     description: "자유 주제 및 커뮤니티 화두"

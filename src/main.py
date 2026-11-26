@@ -17,7 +17,7 @@ except ImportError:  # pragma: no cover - optional in environments with env vars
         return False
 
 from src.db import StateDB
-from src.fetcher import BaseFetcher, PoliteHttpFetcher
+from src.fetcher import BaseFetcher, create_fetcher
 from src.mailer import BaseMailer, SmtpMailer
 from src.preprocessor import classify_topic_signal
 from src.renderer import (
@@ -71,10 +71,12 @@ def run_digest(
         forum_id = int(forum["id"])
         forum_key = str(forum.get("key", "general"))
         forum_name = str(forum["name"])
+        forum_url = forum.get("url")
 
         scan_result = scanner.scan_forum(
             forum_id,
             forum_name,
+            forum_url=str(forum_url) if forum_url else None,
             force_seed=is_initial_seed,
             now=now,
         )
@@ -167,7 +169,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     forum_cfg = config.get("forum", {})
     db_path = config.get("database", {}).get("path", "data/state.db")
 
-    fetcher = PoliteHttpFetcher(
+    fetcher = create_fetcher(
         min_delay_seconds=float(forum_cfg.get("min_delay_seconds", 3.0)),
         max_delay_seconds=float(forum_cfg.get("max_delay_seconds", 5.0)),
         timeout_seconds=float(forum_cfg.get("timeout_seconds", 20.0)),

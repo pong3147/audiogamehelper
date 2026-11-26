@@ -25,14 +25,12 @@ jobs:
         run: python -m unittest discover -s tests -v
 
       - name: Check forum connectivity (polite single request)
+        env:
+          FETCHER_TYPE: curl_cffi
         run: |
           python -c "
-          import requests
-          resp = requests.get(
-              'https://forum.audiogames.net/viewforum.php?id=27',
-              headers={'User-Agent': 'AudiogamesPersonalDigest/1.0 (Connectivity Check)'},
-              timeout=20,
-          )
-          print('Status:', resp.status_code, 'Length:', len(resp.text))
-          resp.raise_for_status()
+          from src.fetcher import create_fetcher
+          fetcher = create_fetcher()
+          html = fetcher.fetch('https://forum.audiogames.net/forum/25/new-releases-room/')
+          print('Fetched successfully! Length:', len(html))
           "

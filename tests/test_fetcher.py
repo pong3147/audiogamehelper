@@ -1,9 +1,17 @@
 """Unit tests for fetcher abstractions and polite rate limiting."""
 
+import os
 import random
 import unittest
+from unittest.mock import patch
 
-from src.fetcher import FixtureFetcher, PoliteHttpFetcher
+from src.fetcher import (
+    CurlCffiFetcher,
+    FixtureFetcher,
+    PoliteHttpFetcher,
+    ProxyApiFetcher,
+    create_fetcher,
+)
 
 
 class _FakeResponse:
@@ -21,8 +29,8 @@ class _FakeSession:
         self.headers: dict[str, str] = {}
         self.urls: list[str] = []
 
-    def get(self, url: str, timeout: float = 20.0) -> _FakeResponse:
-        self.urls.append(url)
+    def get(self, url: str, params: object = None, timeout: float = 20.0) -> _FakeResponse:
+        self.urls.append(url if params is None else f"{url}?params={params}")
         return _FakeResponse(f"<html>{url}</html>")
 
 
@@ -61,6 +69,47 @@ class TestFetchers(unittest.TestCase):
         html = fetcher.fetch("https://example.com/a")
         self.assertEqual(html, "<html>A</html>")
         self.assertEqual(fetcher.requested_urls, ["https://example.com/a"])
+
+    def test_curl_cffi_fetcher_uses_injected_session_and_delay(self) -> None:
+        clock = [50.0]
+        sleeps: list[float] = []
+        session = _FakeSession()
+        fetcher = CurlCffiFetcher(
+            min_delay_seconds=3.0,
+            max_delay_seconds=5.0,
+            session=session,
+            sleep_fn=lambda s: sleeps.append(s),
+            monotonic_fn=lambda: clock[0],
+            rng=random.Random(1),
+        )
+        html1 = fetcher.fetch("https://forum.audiogames.net/forum/25/new-releases-room/")
+        self.assertIn("new-releases-room", html1)
+        self.assertEqual(sleeps, [])
+
+        fetcher.fetch("https://forum.audiogames.net/forum/31/play-testing/")
+        self.assertEqual(len(sleeps), 1)
+        self.assertGreaterEqual(sleeps[0], 3.0)
+
+    def test_proxy_api_fetcher_and_create_fetcher_factory(self) -> None:
+        session = _FakeSession()
+        proxy_fetcher = ProxyApiFetcher(
+            proxy_url_template="https://gateway.example.com/fetch?target={url}",
+            session=session,  # type: ignore[arg-type]
+        )
+        proxy_fetcher.fetch("https://forum.audiogames.net/forum/25/new-releases-room/")
+        self.assertEqual(
+            session.urls[0],
+            "https://gateway.example.com/fetch?target=https%3A%2F%2Fforum.audiogames.net%2Fforum%2F25%2Fnew-releases-room%2F",
+        )
+
+        with patch.dict(os.environ, {"FETCHER_TYPE": "requests"}):
+            self.assertIsInstance(create_fetcher(), PoliteHttpFetcher)
+
+        with patch.dict(
+            os.environ,
+            {"FETCHER_TYPE": "proxy_api", "FETCH_PROXY_URL": "https://gateway.example.com/fetch"},
+        ):
+            self.assertIsInstance(create_fetcher(), ProxyApiFetcher)
 
 
 if __name__ == "__main__":

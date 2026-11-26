@@ -65,8 +65,19 @@ class ForumScanner:
         self.max_pages_per_forum = max_pages_per_forum
         self.selectors = selectors
 
-    def forum_page_url(self, forum_id: int, page: int = 1) -> str:
-        """Build a PunBB viewforum URL."""
+    def forum_page_url(
+        self,
+        forum_id: int,
+        page: int = 1,
+        *,
+        forum_url: Optional[str] = None,
+    ) -> str:
+        """Build a PunBB viewforum URL (clean URL when forum_url is provided)."""
+        if forum_url:
+            clean = forum_url.rstrip("/")
+            if page <= 1:
+                return f"{clean}/"
+            return f"{clean}/page/{page}/"
         if page <= 1:
             return f"{self.base_url}/viewforum.php?id={forum_id}"
         return f"{self.base_url}/viewforum.php?id={forum_id}&p={page}"
@@ -115,6 +126,7 @@ class ForumScanner:
         self,
         forum_id: int,
         *,
+        forum_url: Optional[str] = None,
         is_seed_run: bool,
         last_checked_at: Optional[str],
         now: Optional[datetime],
@@ -125,7 +137,9 @@ class ForumScanner:
         pages_scanned = 0
 
         for page in range(1, self.max_pages_per_forum + 1):
-            html = self.fetcher.fetch(self.forum_page_url(forum_id, page))
+            html = self.fetcher.fetch(
+                self.forum_page_url(forum_id, page, forum_url=forum_url)
+            )
             pages_scanned += 1
             rows = parse_forum_listing(html, forum_id, selectors=self.selectors, now=now)
             if not rows:
@@ -312,6 +326,7 @@ class ForumScanner:
         forum_id: int,
         forum_name: str,
         *,
+        forum_url: Optional[str] = None,
         force_seed: bool = False,
         now: Optional[datetime] = None,
     ) -> ForumScanResult:
@@ -322,6 +337,7 @@ class ForumScanner:
 
         summaries, pages_scanned = self._collect_listing_summaries(
             forum_id,
+            forum_url=forum_url,
             is_seed_run=is_seed_run,
             last_checked_at=forum_state.last_checked_at,
             now=now,
