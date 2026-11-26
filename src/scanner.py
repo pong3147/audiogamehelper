@@ -82,8 +82,19 @@ class ForumScanner:
             return f"{self.base_url}/viewforum.php?id={forum_id}"
         return f"{self.base_url}/viewforum.php?id={forum_id}&p={page}"
 
-    def topic_page_url(self, topic_id: int, page: int = 1) -> str:
-        """Build a PunBB viewtopic URL."""
+    def topic_page_url(
+        self,
+        topic_id: int,
+        page: int = 1,
+        *,
+        topic_url: Optional[str] = None,
+    ) -> str:
+        """Build a PunBB viewtopic URL (clean URL when topic_url is provided)."""
+        if topic_url:
+            clean = topic_url.rstrip("/")
+            if page <= 1:
+                return f"{clean}/"
+            return f"{clean}/page/{page}/"
         if page <= 1:
             return f"{self.base_url}/viewtopic.php?id={topic_id}"
         return f"{self.base_url}/viewtopic.php?id={topic_id}&p={page}"
@@ -185,7 +196,9 @@ class ForumScanner:
         now: Optional[datetime],
     ) -> ScannedTopic:
         """Fetch page 1 (OP) and tail pages for a brand-new topic."""
-        page1_html = self.fetcher.fetch(self.topic_page_url(summary.topic_id, 1))
+        page1_html = self.fetcher.fetch(
+            self.topic_page_url(summary.topic_id, 1, topic_url=summary.topic_url)
+        )
         total_pages = extract_total_pages(page1_html, selectors=self.selectors)
         page1_posts = parse_topic_posts(
             page1_html,
@@ -200,7 +213,9 @@ class ForumScanner:
         if total_pages > 1:
             tail_posts: list[PostItem] = []
             for page in range(total_pages, 1, -1):
-                html = self.fetcher.fetch(self.topic_page_url(summary.topic_id, page))
+                html = self.fetcher.fetch(
+                    self.topic_page_url(summary.topic_id, page, topic_url=summary.topic_url)
+                )
                 posts = parse_topic_posts(
                     html,
                     summary.topic_id,
@@ -253,7 +268,9 @@ class ForumScanner:
         now: Optional[datetime],
     ) -> ScannedTopic:
         """Fetch page 1 for OP edit detection and scan tail pages backward until watermark."""
-        page1_html = self.fetcher.fetch(self.topic_page_url(summary.topic_id, 1))
+        page1_html = self.fetcher.fetch(
+            self.topic_page_url(summary.topic_id, 1, topic_url=summary.topic_url)
+        )
         total_pages = extract_total_pages(page1_html, selectors=self.selectors)
         page1_posts = parse_topic_posts(
             page1_html,
@@ -272,7 +289,9 @@ class ForumScanner:
             new_posts = [p for p in page1_posts if p.post_id > watermark]
         else:
             for page in range(total_pages, 1, -1):
-                html = self.fetcher.fetch(self.topic_page_url(summary.topic_id, page))
+                html = self.fetcher.fetch(
+                    self.topic_page_url(summary.topic_id, page, topic_url=summary.topic_url)
+                )
                 posts = parse_topic_posts(
                     html,
                     summary.topic_id,

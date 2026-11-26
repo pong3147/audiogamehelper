@@ -1,10 +1,6 @@
 name: Audiogames Accessibility Digest
 
 on:
-  schedule:
-    # KST 08:00, 20:00 (UTC 23:00, 11:00)
-    - cron: "0 23 * * *"
-    - cron: "0 11 * * *"
   workflow_dispatch:
     inputs:
       seed_mode:

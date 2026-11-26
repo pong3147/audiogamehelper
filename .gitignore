@@ -7,3 +7,7 @@ venv/
 data/*.db-journal
 data/*.db-wal
 data/browser_profile/
+data/chrome_cdp/
+logs/
+forum.html
+topic.html

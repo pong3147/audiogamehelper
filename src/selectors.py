@@ -14,31 +14,35 @@ from bs4 import BeautifulSoup, Tag
 
 @dataclass(frozen=True, slots=True)
 class PunBBSelectors:
-    """CSS selectors for PunBB/FluxBB forum and topic pages."""
+    """CSS selectors supporting both live AudioGames.net (PunBB 1.4 Oxygen) and classic PunBB."""
 
-    forum_table_rows: str = "#vf tbody tr"
-    sticky_row_class: str = "isticky"
-    topic_link: str = "td.tcl a[href*='viewtopic.php']"
-    reply_count_cell: str = "td.tc2"
-    last_post_cell: str = "td.tcr"
-    last_post_link: str = "td.tcr a[href*='viewtopic.php']"
-    last_poster_span: str = "td.tcr span.byuser"
+    forum_table_rows: str = "div.main-forum div.main-item, #vf tbody tr"
+    sticky_row_classes: tuple[str, ...] = ("sticky", "isticky")
+    topic_link: str = "div.item-subject h3 a[href*='/topic/'], td.tcl a[href*='viewtopic.php']"
+    reply_count_cell: str = "li.info-replies strong, td.tc2"
+    last_post_link: str = "li.info-lastpost a[href*='/post/'], td.tcr a[href*='viewtopic.php']"
+    last_poster_span: str = "li.info-lastpost cite, td.tcr span.byuser"
 
-    pagination_links: str = "div.pagelink a, p.pagelink a"
-    pagination_strong: str = "div.pagelink strong, p.pagelink strong"
+    pagination_links: str = "p.paging a, div.pagelink a, p.pagelink a"
+    pagination_strong: str = "p.paging strong, div.pagelink strong, p.pagelink strong"
 
-    post_blocks: str = "div.blockpost"
-    post_header_link: str = "h2 a[href*='#p']"
-    post_author: str = "div.postleft dt strong, div.postleft dt a"
-    post_body: str = "div.postmsg"
-    post_edit_note: str = "p.postedit em, p.postedit"
+    post_blocks: str = "div.blockpost, div.main-topic div.post"
+    post_head_id: str = "div.posthead[id]"
+    post_header_link: str = "span.post-num a.permalink, h2 a[href*='#p']"
+    post_timestamp: str = "span.post-link, h2 a[href*='#p']"
+    post_author: str = "ul.author-ident li.username a, ul.author-ident li.username, span.post-byline a, div.postleft dt strong, div.postleft dt a"
+    post_body: str = "div.entry-content, div.postmsg"
+    post_signature: str = "div.sig-content"
+    post_edit_note: str = "span.post-edit, p.postedit em, p.postedit"
 
 
 DEFAULT_SELECTORS = PunBBSelectors()
 
-_POST_ID_RE = re.compile(r"(?:pid=|#p|^p)(\d+)")
-_PAGE_NUM_RE = re.compile(r"[?&]p=(\d+)")
-_EDITED_TIME_RE = re.compile(r"\(([^)]+)\)\s*$")
+_TOPIC_PATH_ID_RE = re.compile(r"/topic/(\d+)/")
+_POST_ID_RE = re.compile(r"(?:pid=|/post/|#p|^p)(\d+)")
+_PAGE_NUM_RE = re.compile(r"(?:[?&]p=|/page/)(\d+)")
+_CLASSIC_EDITED_TIME_RE = re.compile(r"\(([^)]+)\)\s*$")
+_OXYGEN_EDITED_RE = re.compile(r"^\(edited by .+?\s+(.+)\)$", re.IGNORECASE)
 
 
 @dataclass(slots=True)
@@ -54,6 +58,7 @@ class TopicSummary:
     last_post_at_iso: Optional[str]
     last_poster: Optional[str]
     is_sticky: bool = False
+    topic_url: Optional[str] = None
 
 
 @dataclass(slots=True)
@@ -124,7 +129,10 @@ def parse_forum_datetime(
     return None
 
 
-def _extract_topic_id(href: str) -> Optional[int]:
+def _extract_topic_id(href: str, row_id: str = "") -> Optional[int]:
+    match = _TOPIC_PATH_ID_RE.search(href)
+    if match:
+        return int(match.group(1))
     parsed = urlparse(href)
     qs = parse_qs(parsed.query)
     if "id" in qs and qs["id"]:
@@ -132,6 +140,8 @@ def _extract_topic_id(href: str) -> Optional[int]:
             return int(qs["id"][0])
         except ValueError:
             return None
+    if row_id.startswith("topic") and row_id[5:].isdigit():
+        return int(row_id[5:])
     return None
 
 
@@ -184,13 +194,14 @@ def parse_forum_listing(
             continue
 
         href = str(topic_link.get("href", ""))
-        topic_id = _extract_topic_id(href)
+        row_id = str(row.get("id", ""))
+        topic_id = _extract_topic_id(href, row_id=row_id)
         if topic_id is None:
             continue
 
         title = " ".join(topic_link.get_text(strip=True).split())
-        classes = row.get("class") or []
-        is_sticky = selectors.sticky_row_class in classes
+        classes = set(row.get("class") or [])
+        is_sticky = any(cls in classes for cls in selectors.sticky_row_classes)
 
         reply_cell = row.select_one(selectors.reply_count_cell)
         reply_text = reply_cell.get_text(strip=True).replace(",", "") if reply_cell else "0"
@@ -223,6 +234,7 @@ def parse_forum_listing(
                 last_post_at_iso=parse_forum_datetime(last_post_at_raw, now=now),
                 last_poster=last_poster,
                 is_sticky=is_sticky,
+                topic_url=href if href.startswith("http") else None,
             )
         )
 
@@ -236,9 +248,12 @@ def _extract_edit_timestamp(block: Tag, selectors: PunBBSelectors) -> Optional[s
     text = " ".join(edit_el.get_text(strip=True).split())
     if not text:
         return None
-    match = _EDITED_TIME_RE.search(text)
-    if match:
-        return match.group(1).strip()
+    oxygen_match = _OXYGEN_EDITED_RE.match(text)
+    if oxygen_match:
+        return oxygen_match.group(1).strip()
+    classic_match = _CLASSIC_EDITED_TIME_RE.search(text)
+    if classic_match:
+        return classic_match.group(1).strip()
     return text
 
 
@@ -258,25 +273,33 @@ def parse_topic_posts(
     for idx, block in enumerate(blocks):
         block_id = str(block.get("id", ""))
         post_id = _extract_post_id(block_id)
+        if post_id is None:
+            head_el = block.select_one(selectors.post_head_id)
+            if head_el is not None:
+                post_id = _extract_post_id(str(head_el.get("id", "")))
         header_link = block.select_one(selectors.post_header_link)
         if post_id is None and header_link is not None:
             post_id = _extract_post_id(str(header_link.get("href", "")))
         if post_id is None:
             continue
 
-        posted_at_raw = (
-            " ".join(header_link.get_text(strip=True).split())
-            if header_link is not None
-            else ""
-        )
+        ts_el = block.select_one(selectors.post_timestamp)
+        posted_at_raw = " ".join(ts_el.get_text(strip=True).split()) if ts_el is not None else ""
         posted_at_iso = parse_forum_datetime(posted_at_raw, now=now)
 
         author_el = block.select_one(selectors.post_author)
         author = " ".join(author_el.get_text(strip=True).split()) if author_el else "Unknown"
 
         body_el = block.select_one(selectors.post_body)
-        body_html = body_el.decode_contents() if body_el else ""
-        body_text = body_el.get_text("\n", strip=True) if body_el else ""
+        if body_el is not None:
+            body_copy = BeautifulSoup(body_el.decode_contents(), "html.parser")
+            for sig in body_copy.select(selectors.post_signature):
+                sig.decompose()
+            body_html = body_copy.decode_contents()
+            body_text = body_copy.get_text("\n", strip=True)
+        else:
+            body_html = ""
+            body_text = ""
 
         posts.append(
             PostItem(

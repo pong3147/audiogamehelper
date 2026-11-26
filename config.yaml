@@ -10,10 +10,10 @@ database:
   path: "data/state.db"
 
 watchlist:
-  - "iOS"
-  - "RPG"
-  - "NVGT"
   - "Korean"
+  - "RPG"
+  - "iOS"
+  - "NVGT"
 
 forums:
   - id: 25

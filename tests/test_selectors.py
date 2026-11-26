@@ -62,6 +62,52 @@ class TestSelectors(unittest.TestCase):
             "2026-11-25T22:15:00+00:00",
         )
 
+    def test_parse_oxygen_live_topic_structure_and_exclude_signature(self) -> None:
+        oxygen_html = """
+        <div id="forum25" class="main-content main-topic">
+          <div class="post odd firstpost topicpost">
+            <div id="p1008967" class="posthead">
+              <h3 class="hn post-ident">
+                <span class="post-num"><a class="permalink" href="https://forum.audiogames.net/post/1008967/#p1008967">#1</a></span>
+                <span class="post-byline"><span>Topic by </span><a href="https://forum.audiogames.net/user/266888/">mete</a></span>
+                <span class="post-link">Yesterday 15:53:53</span>
+                <span class="post-edit">(edited by mete Yesterday 16:02:17)</span>
+              </h3>
+            </div>
+            <div class="postbody">
+              <div class="post-author"><ul class="author-ident"><li class="username"><a href="https://forum.audiogames.net/user/266888/">mete</a></li></ul></div>
+              <div class="post-entry"><div class="entry-content"><p>Audio Truck Simulator released!</p></div></div>
+            </div>
+          </div>
+          <div class="post even replypost">
+            <div id="p1008974" class="posthead">
+              <h3 class="hn post-ident">
+                <span class="post-num"><a class="permalink" href="https://forum.audiogames.net/post/1008974/#p1008974">#2</a></span>
+                <span class="post-link">Yesterday 16:20:29</span>
+              </h3>
+            </div>
+            <div class="postbody">
+              <div class="post-author"><ul class="author-ident"><li class="username"><a href="https://forum.audiogames.net/user/19632/">jp</a></li></ul></div>
+              <div class="post-entry"><div class="entry-content"><p>Great game!</p><div class="sig-content">My signature</div></div></div>
+            </div>
+          </div>
+        </div>
+        """
+        ref = datetime(2026, 11, 27, 0, 0, 0, tzinfo=timezone.utc)
+        posts = parse_topic_posts(oxygen_html, topic_id=61095, page_number=1, now=ref)
+
+        self.assertEqual(len(posts), 2)
+        self.assertTrue(posts[0].is_op)
+        self.assertEqual(posts[0].post_id, 1008967)
+        self.assertEqual(posts[0].author, "mete")
+        self.assertEqual(posts[0].last_edited, "Yesterday 16:02:17")
+        self.assertEqual(posts[0].posted_at_iso, "2026-11-26T15:53:53+00:00")
+
+        self.assertEqual(posts[1].post_id, 1008974)
+        self.assertEqual(posts[1].author, "jp")
+        self.assertEqual(posts[1].body_text, "Great game!")
+        self.assertNotIn("My signature", posts[1].body_text)
+
 
 if __name__ == "__main__":
     unittest.main()

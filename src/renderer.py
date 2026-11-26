@@ -50,13 +50,17 @@ class RenderedDigest:
     audio_script_text: str
 
 
-def build_topic_url(base_url: str, topic_id: int) -> str:
+def build_topic_url(base_url: str, topic_id: int, topic_url: Optional[str] = None) -> str:
     """Build the URL to the start of a forum thread."""
+    if topic_url:
+        return topic_url
     return f"{base_url.rstrip('/')}/viewtopic.php?id={topic_id}"
 
 
-def build_post_url(base_url: str, post_id: int) -> str:
+def build_post_url(base_url: str, post_id: int, topic_url: Optional[str] = None) -> str:
     """Build a direct deep-link URL to a specific post ID."""
+    if topic_url:
+        return f"{base_url.rstrip('/')}/post/{post_id}/#p{post_id}"
     return f"{base_url.rstrip('/')}/viewtopic.php?pid={post_id}#p{post_id}"
 
 
@@ -162,7 +166,9 @@ def render_digest(
             title = scanned.summary.title
             badge = _format_status_badge(entry.signal)
             kws = ", ".join(entry.matched_keywords)
-            topic_url = build_topic_url(base_url, scanned.summary.topic_id)
+            topic_url = build_topic_url(
+                base_url, scanned.summary.topic_id, scanned.summary.topic_url
+            )
             h.append("<li>")
             h.append(
                 f"<strong>[{html.escape(kws)}]</strong> "
@@ -172,7 +178,9 @@ def render_digest(
                 f'<a href="{html.escape(topic_url)}">스레드 처음부터</a>'
             )
             if scanned.status == "UPDATED" and scanned.first_new_post_id is not None:
-                post_url = build_post_url(base_url, scanned.first_new_post_id)
+                post_url = build_post_url(
+                    base_url, scanned.first_new_post_id, scanned.summary.topic_url
+                )
                 h.append(
                     f' | <a href="{html.escape(post_url)}">'
                     f"새로 달린 첫 댓글(#p{scanned.first_new_post_id})로 바로 이동</a>"
@@ -191,7 +199,7 @@ def render_digest(
                 topic_id = scanned.summary.topic_id
                 title = scanned.summary.title
                 badge = _format_status_badge(entry.signal)
-                topic_url = build_topic_url(base_url, topic_id)
+                topic_url = build_topic_url(base_url, topic_id, scanned.summary.topic_url)
 
                 h.append(f"<h3>{html.escape(badge)} {html.escape(title)}</h3>")
                 h.append(f"<p>{html.escape(entry.summary_output.delta_summary)}</p>")
@@ -200,7 +208,9 @@ def render_digest(
                     f'<li><a href="{html.escape(topic_url)}">스레드 처음부터</a></li>'
                 )
                 if scanned.status == "UPDATED" and scanned.first_new_post_id is not None:
-                    post_url = build_post_url(base_url, scanned.first_new_post_id)
+                    post_url = build_post_url(
+                        base_url, scanned.first_new_post_id, scanned.summary.topic_url
+                    )
                     h.append(
                         f'<li><a href="{html.escape(post_url)}">'
                         f"새로 달린 첫 댓글(#p{scanned.first_new_post_id})로 바로 이동</a></li>"
