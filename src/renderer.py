@@ -98,8 +98,6 @@ def _build_briefing_items(
         items.append(
             f"관심 키워드 매칭은 {len(watchlist_hits)}건입니다 ({kw_names})."
         )
-    else:
-        items.append("관심 키워드와 일치하는 새 소식은 없습니다.")
 
     for board in boards:
         for entry in board.entries:
@@ -139,7 +137,12 @@ def render_digest(
     )
 
     total_signal = sum(len(b.entries) for b in non_empty_boards)
-    subject = f"[AudioGames 다이제스트] {date_label} (주요 {total_signal}건, 관심 {len(watchlist_hits)}건)"
+    if watchlist_hits:
+        subject = f"[AudioGames 다이제스트] {date_label} (주요 {total_signal}건, 관심 {len(watchlist_hits)}건)"
+    else:
+        subject = f"[AudioGames 다이제스트] {date_label} (주요 {total_signal}건)"
+
+    section_num = 2
 
     # Build semantic HTML (strictly no <table>, no === / ---, no excessive emojis)
     h: list[str] = [
@@ -158,8 +161,9 @@ def render_digest(
         h.append(f"<li>{html.escape(item)}</li>")
     h.append("</ul>")
 
-    h.append("<h2>2. 관심 키워드 매칭 알림</h2>")
     if watchlist_hits:
+        h.append(f"<h2>{section_num}. 관심 키워드 매칭 알림</h2>")
+        section_num += 1
         h.append("<ul>")
         for entry in watchlist_hits:
             scanned = entry.signal.scanned
@@ -187,10 +191,9 @@ def render_digest(
                 )
             h.append("</li>")
         h.append("</ul>")
-    else:
-        h.append("<p>일치하는 관심 키워드 소식이 없습니다.</p>")
 
-    h.append("<h2>3. 게시판별 상세 내역</h2>")
+    h.append(f"<h2>{section_num}. 게시판별 상세 내역</h2>")
+    section_num += 1
     if non_empty_boards:
         for board in non_empty_boards:
             h.append(f"<h2>{html.escape(board.forum_name)}</h2>")
@@ -219,7 +222,7 @@ def render_digest(
     else:
         h.append("<p>오늘 새로 요약할 주요 스레드가 없습니다.</p>")
 
-    h.append("<h2>4. 단순 반응 및 저중요도 갱신</h2>")
+    h.append(f"<h2>{section_num}. 단순 반응 및 저중요도 갱신</h2>")
     if low_signal_items:
         h.append("<ul>")
         for low in low_signal_items:
@@ -247,8 +250,10 @@ def render_digest(
     for item in briefing_items:
         t.append(f"* {item}")
 
-    t.extend(["", "2. 관심 키워드 매칭 알림"])
+    text_section_num = 2
     if watchlist_hits:
+        t.extend(["", f"{text_section_num}. 관심 키워드 매칭 알림"])
+        text_section_num += 1
         for entry in watchlist_hits:
             scanned = entry.signal.scanned
             badge = _format_status_badge(entry.signal)
@@ -264,10 +269,9 @@ def render_digest(
                     f" | 새로 달린 첫 댓글(#p{scanned.first_new_post_id})로 바로 이동: {post_url}"
                 )
             t.append(line)
-    else:
-        t.append("일치하는 관심 키워드 소식이 없습니다.")
 
-    t.extend(["", "3. 게시판별 상세 내역"])
+    t.extend(["", f"{text_section_num}. 게시판별 상세 내역"])
+    text_section_num += 1
     if non_empty_boards:
         for board in non_empty_boards:
             t.extend(["", f"[{board.forum_name}]"])
@@ -286,7 +290,7 @@ def render_digest(
     else:
         t.append("오늘 새로 요약할 주요 스레드가 없습니다.")
 
-    t.extend(["", "4. 단순 반응 및 저중요도 갱신"])
+    t.extend(["", f"{text_section_num}. 단순 반응 및 저중요도 갱신"])
     if low_signal_items:
         for low in low_signal_items:
             scanned = low.signal.scanned

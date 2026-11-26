@@ -9,11 +9,7 @@ forum:
 database:
   path: "data/state.db"
 
-watchlist:
-  - "Korean"
-  - "RPG"
-  - "iOS"
-  - "NVGT"
+watchlist: []
 
 forums:
   - id: 25

@@ -169,6 +169,70 @@ class TestRenderer(unittest.TestCase):
         self.assertIn("Echoes of Dawn", rendered.audio_script_text)
         self.assertNotIn("https://", rendered.audio_script_text)
 
+    def test_omits_watchlist_section_completely_when_no_matches(self) -> None:
+        new_op = PostItem(
+            post_id=6001,
+            topic_id=600,
+            author="IndieDev",
+            posted_at_raw="2026-11-26 09:00:00",
+            posted_at_iso="2026-11-26T09:00:00+00:00",
+            body_html="<p>New audio game.</p>",
+            body_text="New audio game.",
+            body_hash=compute_content_hash("New audio game."),
+            is_op=True,
+        )
+        new_signal = classify_topic_signal(
+            ScannedTopic(
+                status="NEW",
+                summary=TopicSummary(
+                    topic_id=600,
+                    forum_id=27,
+                    title="Echoes of Dawn",
+                    reply_count=0,
+                    last_post_id=6001,
+                    last_post_at_raw="2026-11-26 09:00:00",
+                    last_post_at_iso="2026-11-26T09:00:00+00:00",
+                    last_poster="IndieDev",
+                ),
+                op_post=new_op,
+                op_edited=False,
+                new_posts=[new_op],
+                first_new_post_id=6001,
+            )
+        )
+        boards = [
+            DigestBoardSection(
+                forum_id=25,
+                forum_name="New Releases Room",
+                entries=[
+                    DigestTopicEntry(
+                        forum_id=25,
+                        forum_key="new_releases",
+                        forum_name="New Releases Room",
+                        signal=new_signal,
+                        summary_output=TopicSummaryOutput(
+                            delta_summary="신작 오디오 게임이 공개되었습니다.",
+                            updated_running_context="Echoes of Dawn 출시.",
+                        ),
+                        matched_keywords=[],
+                    )
+                ],
+            )
+        ]
+
+        rendered = render_digest(
+            base_url=BASE_URL,
+            boards=boards,
+            low_signal_items=[],
+            generated_at=datetime(2026, 11, 26, 12, 30, 0, tzinfo=timezone.utc),
+        )
+
+        self.assertNotIn("관심 키워드", rendered.html_body)
+        self.assertNotIn("관심 키워드", rendered.text_body)
+        self.assertIn("<h2>2. 게시판별 상세 내역</h2>", rendered.html_body)
+        self.assertIn("<h2>3. 단순 반응 및 저중요도 갱신</h2>", rendered.html_body)
+        self.assertEqual(rendered.subject, "[AudioGames 다이제스트] 2026-11-26 (주요 1건)")
+
 
 if __name__ == "__main__":
     unittest.main()

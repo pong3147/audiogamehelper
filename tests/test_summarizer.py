@@ -79,14 +79,14 @@ class TestSummarizer(unittest.TestCase):
         self.assertIn("원글(OP) 수정 내용", prompt_nr)
 
         prompt_dev = build_topic_prompt("developers", signal)
-        self.assertIn("Developers Forum 추출 포인트", prompt_dev)
+        self.assertIn("Developers Room 추출 포인트", prompt_dev)
         self.assertIn("NVGT", prompt_dev)
 
         prompt_pt = build_topic_prompt("playtesting", signal)
         self.assertIn("Playtesting 추출 포인트", prompt_pt)
 
         prompt_gen = build_topic_prompt("general", signal)
-        self.assertIn("General Discussion 추출 포인트", prompt_gen)
+        self.assertIn("General Game Discussion 추출 포인트", prompt_gen)
 
     def test_gemini_summarizer_uses_env_model_low_thinking_and_structured_json(self) -> None:
         _, signal = self._build_updated_signal()
