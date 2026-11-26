@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import html
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
 from src.preprocessor import TopicSignalResult
@@ -122,7 +122,7 @@ def render_digest(
     generated_at: Optional[datetime] = None,
 ) -> RenderedDigest:
     """Render a 4-tier accessible HTML + plain-text email digest."""
-    now_dt = generated_at or datetime.now(timezone.utc)
+    now_dt = generated_at or datetime.now().astimezone()
     date_label = now_dt.strftime("%Y-%m-%d")
 
     non_empty_boards = [b for b in boards if b.entries]
@@ -196,7 +196,7 @@ def render_digest(
     section_num += 1
     if non_empty_boards:
         for board in non_empty_boards:
-            h.append(f"<h2>{html.escape(board.forum_name)}</h2>")
+            h.append(f"<h3>{html.escape(board.forum_name)}</h3>")
             for entry in board.entries:
                 scanned = entry.signal.scanned
                 topic_id = scanned.summary.topic_id
@@ -204,7 +204,7 @@ def render_digest(
                 badge = _format_status_badge(entry.signal)
                 topic_url = build_topic_url(base_url, topic_id, scanned.summary.topic_url)
 
-                h.append(f"<h3>{html.escape(badge)} {html.escape(title)}</h3>")
+                h.append(f"<h4>{html.escape(badge)} {html.escape(title)}</h4>")
                 h.append(f"<p>{html.escape(entry.summary_output.delta_summary)}</p>")
                 h.append("<ul>")
                 h.append(
@@ -227,7 +227,9 @@ def render_digest(
         h.append("<ul>")
         for low in low_signal_items:
             scanned = low.signal.scanned
-            topic_url = build_topic_url(base_url, scanned.summary.topic_id)
+            topic_url = build_topic_url(
+                base_url, scanned.summary.topic_id, scanned.summary.topic_url
+            )
             h.append(
                 f"<li>{html.escape(low.forum_name)} | "
                 f"{html.escape(scanned.summary.title)} "
@@ -258,13 +260,17 @@ def render_digest(
             scanned = entry.signal.scanned
             badge = _format_status_badge(entry.signal)
             kws = ", ".join(entry.matched_keywords)
-            topic_url = build_topic_url(base_url, scanned.summary.topic_id)
+            topic_url = build_topic_url(
+                base_url, scanned.summary.topic_id, scanned.summary.topic_url
+            )
             line = (
                 f"* [{kws}] {badge} {scanned.summary.title} ({entry.forum_name}): "
                 f"{entry.summary_output.delta_summary} | 스레드 처음부터: {topic_url}"
             )
             if scanned.status == "UPDATED" and scanned.first_new_post_id is not None:
-                post_url = build_post_url(base_url, scanned.first_new_post_id)
+                post_url = build_post_url(
+                    base_url, scanned.first_new_post_id, scanned.summary.topic_url
+                )
                 line += (
                     f" | 새로 달린 첫 댓글(#p{scanned.first_new_post_id})로 바로 이동: {post_url}"
                 )
@@ -278,12 +284,16 @@ def render_digest(
             for entry in board.entries:
                 scanned = entry.signal.scanned
                 badge = _format_status_badge(entry.signal)
-                topic_url = build_topic_url(base_url, scanned.summary.topic_id)
+                topic_url = build_topic_url(
+                    base_url, scanned.summary.topic_id, scanned.summary.topic_url
+                )
                 t.append(f"{badge} {scanned.summary.title}")
                 t.append(entry.summary_output.delta_summary)
                 t.append(f"* 스레드 처음부터: {topic_url}")
                 if scanned.status == "UPDATED" and scanned.first_new_post_id is not None:
-                    post_url = build_post_url(base_url, scanned.first_new_post_id)
+                    post_url = build_post_url(
+                        base_url, scanned.first_new_post_id, scanned.summary.topic_url
+                    )
                     t.append(
                         f"* 새로 달린 첫 댓글(#p{scanned.first_new_post_id})로 바로 이동: {post_url}"
                     )
@@ -294,7 +304,9 @@ def render_digest(
     if low_signal_items:
         for low in low_signal_items:
             scanned = low.signal.scanned
-            topic_url = build_topic_url(base_url, scanned.summary.topic_id)
+            topic_url = build_topic_url(
+                base_url, scanned.summary.topic_id, scanned.summary.topic_url
+            )
             t.append(
                 f"* {low.forum_name} | {scanned.summary.title} "
                 f"({low.signal.low_signal_reason}) | 바로가기: {topic_url}"

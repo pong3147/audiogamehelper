@@ -22,6 +22,23 @@ TopicStatus = Literal["NEW", "UPDATED", "UNCHANGED"]
 
 
 @dataclass(slots=True)
+class TopicUpdateRecord:
+    """Deferred DB state update for a scanned topic."""
+
+    topic_id: int
+    forum_id: int
+    title: str
+    reply_count: int
+    last_post_id: Optional[int]
+    last_post_at: Optional[str]
+    last_poster: Optional[str]
+    last_seen_post_id: int
+    op_post_id: Optional[int] = None
+    op_last_edited: Optional[str] = None
+    op_content_hash: Optional[str] = None
+
+
+@dataclass(slots=True)
 class ScannedTopic:
     """Result of scanning a new or updated topic."""
 
@@ -33,6 +50,7 @@ class ScannedTopic:
     total_pages: int = 1
     first_new_post_id: Optional[int] = None
     previous_running_context: str = ""
+    pending_update: Optional[TopicUpdateRecord] = None
 
 
 @dataclass(slots=True)
@@ -45,6 +63,7 @@ class ForumScanResult:
     pages_scanned: int
     topics_unchanged: int
     scanned_topics: list[ScannedTopic] = field(default_factory=list)
+    scan_started_at: str = ""
 
 
 class ForumScanner:
@@ -152,7 +171,13 @@ class ForumScanner:
                 self.forum_page_url(forum_id, page, forum_url=forum_url)
             )
             pages_scanned += 1
-            rows = parse_forum_listing(html, forum_id, selectors=self.selectors, now=now)
+            rows = parse_forum_listing(
+                html,
+                forum_id,
+                base_url=self.base_url,
+                selectors=self.selectors,
+                now=now,
+            )
             if not rows:
                 break
 
@@ -182,6 +207,9 @@ class ForumScanner:
     def _detect_op_edit(op_post: Optional[PostItem], stored: Optional[TopicState]) -> bool:
         """Detect OP edit by comparing Last edited timestamp or normalized body hash."""
         if op_post is None or stored is None:
+            return False
+        # Listing-only seed runs leave OP baseline fields unset; establish baseline first.
+        if stored.op_last_edited is None and stored.op_content_hash is None:
             return False
         if op_post.last_edited and op_post.last_edited != stored.op_last_edited:
             return True
@@ -234,7 +262,7 @@ class ForumScanner:
         )
         first_new_id = collected_posts[0].post_id if collected_posts else summary.last_post_id
 
-        self.db.upsert_topic(
+        pending_update = TopicUpdateRecord(
             topic_id=summary.topic_id,
             forum_id=summary.forum_id,
             title=summary.title,
@@ -257,6 +285,7 @@ class ForumScanner:
             total_pages=total_pages,
             first_new_post_id=first_new_id,
             previous_running_context="",
+            pending_update=pending_update,
         )
 
     def _fetch_updated_topic_details(
@@ -314,7 +343,7 @@ class ForumScanner:
         max_seen = max([watermark, *(p.post_id for p in new_posts)])
         first_new_id = new_posts[0].post_id if new_posts else None
 
-        self.db.upsert_topic(
+        pending_update = TopicUpdateRecord(
             topic_id=summary.topic_id,
             forum_id=summary.forum_id,
             title=summary.title,
@@ -337,6 +366,32 @@ class ForumScanner:
             total_pages=total_pages,
             first_new_post_id=first_new_id,
             previous_running_context=stored.running_context,
+            pending_update=pending_update,
+        )
+
+    def commit_scan_result(self, result: ForumScanResult) -> None:
+        """Persist topic watermarks and forum checkpoint for a completed scan."""
+        for topic in result.scanned_topics:
+            if topic.pending_update is None:
+                continue
+            upd = topic.pending_update
+            self.db.upsert_topic(
+                topic_id=upd.topic_id,
+                forum_id=upd.forum_id,
+                title=upd.title,
+                reply_count=upd.reply_count,
+                last_post_id=upd.last_post_id,
+                last_post_at=upd.last_post_at,
+                last_poster=upd.last_poster,
+                last_seen_post_id=upd.last_seen_post_id,
+                op_post_id=upd.op_post_id,
+                op_last_edited=upd.op_last_edited,
+                op_content_hash=upd.op_content_hash,
+            )
+        self.db.update_forum_state(
+            forum_id=result.forum_id,
+            last_checked_at=result.scan_started_at or utc_now_iso(),
+            seeded=True,
         )
 
     def scan_forum(
@@ -346,9 +401,10 @@ class ForumScanner:
         *,
         forum_url: Optional[str] = None,
         force_seed: bool = False,
+        commit: bool = True,
         now: Optional[datetime] = None,
     ) -> ForumScanResult:
-        """Scan a forum board incrementally and update SQLite state."""
+        """Scan a forum board incrementally and optionally commit SQLite state."""
         scan_started_at = (now or datetime.now(timezone.utc)).isoformat()
         forum_state = self.db.get_forum_state(forum_id)
         is_seed_run = force_seed or not forum_state.seeded
@@ -374,7 +430,7 @@ class ForumScanner:
 
             if status == "NEW":
                 if is_seed_run:
-                    self.db.upsert_topic(
+                    pending_update = TopicUpdateRecord(
                         topic_id=summary.topic_id,
                         forum_id=summary.forum_id,
                         title=summary.title,
@@ -394,6 +450,7 @@ class ForumScanner:
                             total_pages=1,
                             first_new_post_id=summary.last_post_id,
                             previous_running_context="",
+                            pending_update=pending_update,
                         )
                     )
                 else:
@@ -408,17 +465,15 @@ class ForumScanner:
                     self._fetch_updated_topic_details(summary, stored, now=now)
                 )
 
-        self.db.update_forum_state(
-            forum_id=forum_id,
-            last_checked_at=scan_started_at or utc_now_iso(),
-            seeded=True,
-        )
-
-        return ForumScanResult(
+        result = ForumScanResult(
             forum_id=forum_id,
             forum_name=forum_name,
             is_seed_run=is_seed_run,
             pages_scanned=pages_scanned,
             topics_unchanged=topics_unchanged,
             scanned_topics=scanned_topics,
+            scan_started_at=scan_started_at,
         )
+        if commit:
+            self.commit_scan_result(result)
+        return result

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from src.db import StateDB
 from src.fetcher import FixtureFetcher
-from src.mailer import MemoryMailer
+from src.mailer import BaseMailer, MemoryMailer
 from src.main import run_digest
 from src.summarizer import FakeSummarizer
 
@@ -105,6 +105,69 @@ class TestMainPipeline(unittest.TestCase):
             assert stored is not None
             self.assertNotEqual(stored.running_context, "")
             self.assertEqual(stored.last_seen_post_id, 5016)
+
+    def test_does_not_commit_state_when_mailer_fails(self) -> None:
+        class _FailingMailer(BaseMailer):
+            def send(self, digest, *, attachments=None) -> None:
+                raise RuntimeError("SMTP down")
+
+        config = {
+            "forum": {"base_url": BASE_URL, "max_pages_per_forum": 1},
+            "watchlist": [],
+            "forums": [{"id": 27, "key": "new_releases", "name": "New Releases Room"}],
+        }
+        updated_listing = """
+        <html><body>
+          <div class="pagelink">Pages: <strong>1</strong></div>
+          <div id="vf" class="blocktable"><table><tbody>
+            <tr class="roweven">
+              <td class="tcl"><a href="viewtopic.php?id=501">Blind Quest RPG v1.3</a></td>
+              <td class="tc2">6</td>
+              <td class="tcr"><a href="viewtopic.php?pid=5016#p5016">2026-11-26 12:00:00</a> <span class="byuser">by DevAlex</span></td>
+            </tr>
+          </tbody></table></div>
+        </body></html>
+        """
+        fetcher = FixtureFetcher(
+            {
+                f"{BASE_URL}/viewforum.php?id=27": updated_listing,
+                f"{BASE_URL}/viewtopic.php?id=501": _fx("topic_501_p1_edited.html"),
+                f"{BASE_URL}/viewtopic.php?id=501&p=3": _fx("topic_501_p3.html"),
+            }
+        )
+
+        with StateDB(":memory:") as db:
+            db.update_forum_state(27, "2026-11-26T10:30:00+00:00", seeded=True)
+            db.upsert_topic(
+                topic_id=501,
+                forum_id=27,
+                title="Blind Quest RPG v1.2",
+                reply_count=2,
+                last_post_id=5012,
+                last_post_at="2026-11-26T10:00:00+00:00",
+                last_poster="KoreanGamer",
+                last_seen_post_id=5012,
+                running_context="old context",
+            )
+
+            with self.assertRaises(RuntimeError):
+                run_digest(
+                    config=config,
+                    db=db,
+                    fetcher=fetcher,
+                    summarizer=FakeSummarizer(),
+                    mailer=_FailingMailer(),
+                    now=datetime(2026, 11, 26, 12, 10, 0, tzinfo=timezone.utc),
+                )
+
+            stored = db.get_topic(501)
+            assert stored is not None
+            self.assertEqual(stored.last_seen_post_id, 5012)
+            self.assertEqual(stored.running_context, "old context")
+            self.assertEqual(
+                db.get_forum_state(27).last_checked_at,
+                "2026-11-26T10:30:00+00:00",
+            )
 
 
 if __name__ == "__main__":

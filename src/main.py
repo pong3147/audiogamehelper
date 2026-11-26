@@ -66,6 +66,8 @@ def run_digest(
     is_initial_seed = seed_mode or not db.is_any_forum_seeded()
     board_sections: list[DigestBoardSection] = []
     low_signal_items: list[LowSignalEntry] = []
+    pending_scan_results = []
+    pending_context_updates: list[tuple[int, str]] = []
 
     for forum in forums:
         forum_id = int(forum["id"])
@@ -78,12 +80,14 @@ def run_digest(
             forum_name,
             forum_url=str(forum_url) if forum_url else None,
             force_seed=is_initial_seed,
+            commit=is_initial_seed,
             now=now,
         )
 
         if scan_result.is_seed_run:
             continue
 
+        pending_scan_results.append(scan_result)
         section = DigestBoardSection(forum_id=forum_id, forum_name=forum_name)
         for scanned in scan_result.scanned_topics:
             signal = classify_topic_signal(scanned)
@@ -97,9 +101,8 @@ def run_digest(
                 raise ValueError("A summarizer instance is required for non-seed runs.")
 
             summary_out = summarizer.summarize_topic(forum_key, signal)
-            db.update_running_context(
-                scanned.summary.topic_id,
-                summary_out.updated_running_context,
+            pending_context_updates.append(
+                (scanned.summary.topic_id, summary_out.updated_running_context)
             )
             matched_kws = match_watchlist(
                 watchlist, signal, delta_summary=summary_out.delta_summary
@@ -124,6 +127,8 @@ def run_digest(
 
     has_updates = bool(board_sections or low_signal_items)
     if not has_updates:
+        for scan_result in pending_scan_results:
+            scanner.commit_scan_result(scan_result)
         print("No new or updated topics found. Skipping email delivery.")
         return None
 
@@ -136,11 +141,19 @@ def run_digest(
 
     if dry_run:
         print(rendered.text_body)
+        for scan_result in pending_scan_results:
+            scanner.commit_scan_result(scan_result)
+        for topic_id, running_context in pending_context_updates:
+            db.update_running_context(topic_id, running_context)
         return rendered
 
     if mailer is None:
         raise ValueError("A mailer instance is required unless dry_run=True.")
     mailer.send(rendered)
+    for scan_result in pending_scan_results:
+        scanner.commit_scan_result(scan_result)
+    for topic_id, running_context in pending_context_updates:
+        db.update_running_context(topic_id, running_context)
     print(f"Digest email sent: {rendered.subject}")
     return rendered
 
@@ -169,19 +182,20 @@ def main(argv: Optional[list[str]] = None) -> int:
     forum_cfg = config.get("forum", {})
     db_path = config.get("database", {}).get("path", "data/state.db")
 
-    fetcher = create_fetcher(
-        min_delay_seconds=float(forum_cfg.get("min_delay_seconds", 3.0)),
-        max_delay_seconds=float(forum_cfg.get("max_delay_seconds", 5.0)),
-        timeout_seconds=float(forum_cfg.get("timeout_seconds", 20.0)),
-        user_agent=str(
-            forum_cfg.get(
-                "user_agent",
-                "AudiogamesPersonalDigest/1.0 (Personal Accessibility Reader)",
-            )
-        ),
-    )
-
-    with StateDB(db_path) as db:
+    with (
+        create_fetcher(
+            min_delay_seconds=float(forum_cfg.get("min_delay_seconds", 3.0)),
+            max_delay_seconds=float(forum_cfg.get("max_delay_seconds", 5.0)),
+            timeout_seconds=float(forum_cfg.get("timeout_seconds", 20.0)),
+            user_agent=str(
+                forum_cfg.get(
+                    "user_agent",
+                    "AudiogamesPersonalDigest/1.0 (Personal Accessibility Reader)",
+                )
+            ),
+        ) as fetcher,
+        StateDB(db_path) as db,
+    ):
         is_initial_seed = seed_mode or not db.is_any_forum_seeded()
         summarizer = None if is_initial_seed else GeminiSummarizer()
         mailer = None if (is_initial_seed or args.dry_run) else SmtpMailer()

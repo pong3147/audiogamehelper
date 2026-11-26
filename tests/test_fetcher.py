@@ -253,6 +253,73 @@ class TestFetchers(unittest.TestCase):
         self.assertTrue(fake_page.closed)
         self.assertTrue(fake_browser.closed)
 
+    def test_playwright_fetcher_reuses_context_when_used_as_context_manager(self) -> None:
+        cdp_calls: list[str] = []
+        created_pages: list[object] = []
+
+        class _FakePage:
+            def __init__(self) -> None:
+                self.closed = False
+                self.url = ""
+
+            def goto(self, url: str, wait_until: str = "domcontentloaded", timeout: int = 30000):
+                self.url = url
+                return SimpleNamespace(status=200)
+
+            def title(self) -> str:
+                return "Forum"
+
+            def content(self) -> str:
+                return f"<html>{self.url}</html>"
+
+            def close(self) -> None:
+                self.closed = True
+
+        class _FakeContext:
+            def new_page(self) -> _FakePage:
+                p = _FakePage()
+                created_pages.append(p)
+                return p
+
+        class _FakeBrowser:
+            def __init__(self) -> None:
+                self.contexts = [_FakeContext()]
+                self.closed = False
+
+            def close(self) -> None:
+                self.closed = True
+
+        fake_browser = _FakeBrowser()
+
+        class _FakePWCM:
+            def __enter__(self):
+                def connect_over_cdp(url: str) -> _FakeBrowser:
+                    cdp_calls.append(url)
+                    return fake_browser
+
+                return SimpleNamespace(
+                    chromium=SimpleNamespace(connect_over_cdp=connect_over_cdp)
+                )
+
+            def __exit__(self, exc_type, exc_val, exc_tb):
+                return None
+
+        fetcher = PlaywrightFetcher(
+            cdp_url="http://localhost:9222",
+            min_delay_seconds=0.0,
+            max_delay_seconds=0.0,
+            playwright_factory=lambda: _FakePWCM(),
+        )
+        with fetcher:
+            html1 = fetcher.fetch("https://forum.audiogames.net/forum/25/new-releases-room/")
+            html2 = fetcher.fetch("https://forum.audiogames.net/forum/31/play-testing/")
+
+        self.assertIn("new-releases-room", html1)
+        self.assertIn("play-testing", html2)
+        self.assertEqual(len(cdp_calls), 1)
+        self.assertEqual(len(created_pages), 2)
+        self.assertTrue(fake_browser.closed)
+
 
 if __name__ == "__main__":
     unittest.main()

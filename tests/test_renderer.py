@@ -153,9 +153,10 @@ class TestRenderer(unittest.TestCase):
         self.assertIn("<h2>1. 오늘의 핵심 브리핑</h2>", rendered.html_body)
         self.assertIn("<h2>2. 관심 키워드 매칭 알림</h2>", rendered.html_body)
         self.assertIn("<h2>3. 게시판별 상세 내역</h2>", rendered.html_body)
+        self.assertIn("<h3>New Releases Room</h3>", rendered.html_body)
         self.assertIn("<h2>4. 단순 반응 및 저중요도 갱신</h2>", rendered.html_body)
-        self.assertIn("<h3>[신규] Echoes of Dawn</h3>", rendered.html_body)
-        self.assertIn("<h3>[갱신 +1개] Blind Quest RPG</h3>", rendered.html_body)
+        self.assertIn("<h4>[신규] Echoes of Dawn</h4>", rendered.html_body)
+        self.assertIn("<h4>[갱신 +1개] Blind Quest RPG</h4>", rendered.html_body)
         self.assertNotIn("<table", rendered.html_body)
         self.assertNotIn("===", rendered.text_body)
         self.assertNotIn("---", rendered.text_body)
@@ -232,6 +233,102 @@ class TestRenderer(unittest.TestCase):
         self.assertIn("<h2>2. 게시판별 상세 내역</h2>", rendered.html_body)
         self.assertIn("<h2>3. 단순 반응 및 저중요도 갱신</h2>", rendered.html_body)
         self.assertEqual(rendered.subject, "[AudioGames 다이제스트] 2026-11-26 (주요 1건)")
+
+    def test_preserves_clean_topic_url_across_html_and_plain_text(self) -> None:
+        clean_url = "https://forum.audiogames.net/topic/61095/audio-truck-simulator/"
+        upd_reply = PostItem(
+            post_id=1008974,
+            topic_id=61095,
+            author="jp",
+            posted_at_raw="2026-11-26 11:45:00",
+            posted_at_iso="2026-11-26T11:45:00+00:00",
+            body_html="<p>NVDA works well.</p>",
+            body_text="NVDA works well.",
+            body_hash=compute_content_hash("NVDA works well."),
+        )
+        upd_signal = classify_topic_signal(
+            ScannedTopic(
+                status="UPDATED",
+                summary=TopicSummary(
+                    topic_id=61095,
+                    forum_id=25,
+                    title="Audio Truck Simulator",
+                    reply_count=2,
+                    last_post_id=1008974,
+                    last_post_at_raw="2026-11-26 11:45:00",
+                    last_post_at_iso="2026-11-26T11:45:00+00:00",
+                    last_poster="jp",
+                    topic_url=clean_url,
+                ),
+                op_post=None,
+                op_edited=False,
+                new_posts=[upd_reply],
+                first_new_post_id=1008974,
+            )
+        )
+        noise_reply = PostItem(
+            post_id=1008980,
+            topic_id=61096,
+            author="Fan",
+            posted_at_raw="2026-11-26 12:00:00",
+            posted_at_iso="2026-11-26T12:00:00+00:00",
+            body_html="<p>Thanks!</p>",
+            body_text="Thanks!",
+            body_hash=compute_content_hash("Thanks!"),
+        )
+        noise_clean_url = "https://forum.audiogames.net/topic/61096/weekly-chat/"
+        noise_signal = classify_topic_signal(
+            ScannedTopic(
+                status="UPDATED",
+                summary=TopicSummary(
+                    topic_id=61096,
+                    forum_id=6,
+                    title="Weekly Chat",
+                    reply_count=1,
+                    last_post_id=1008980,
+                    last_post_at_raw="2026-11-26 12:00:00",
+                    last_post_at_iso="2026-11-26T12:00:00+00:00",
+                    last_poster="Fan",
+                    topic_url=noise_clean_url,
+                ),
+                op_post=None,
+                op_edited=False,
+                new_posts=[noise_reply],
+                first_new_post_id=1008980,
+            )
+        )
+        boards = [
+            DigestBoardSection(
+                forum_id=25,
+                forum_name="New Releases Room",
+                entries=[
+                    DigestTopicEntry(
+                        forum_id=25,
+                        forum_key="new_releases",
+                        forum_name="New Releases Room",
+                        signal=upd_signal,
+                        summary_output=TopicSummaryOutput(
+                            delta_summary="NVDA 지원이 확인되었습니다.",
+                            updated_running_context="Audio Truck Simulator 논의.",
+                        ),
+                        matched_keywords=["NVDA"],
+                    )
+                ],
+            )
+        ]
+
+        rendered = render_digest(
+            base_url=BASE_URL,
+            boards=boards,
+            low_signal_items=[LowSignalEntry(forum_name="General", signal=noise_signal)],
+            generated_at=datetime(2026, 11, 26, 12, 30, 0, tzinfo=timezone.utc),
+        )
+
+        self.assertIn(clean_url, rendered.html_body)
+        self.assertIn(clean_url, rendered.text_body)
+        self.assertIn(noise_clean_url, rendered.html_body)
+        self.assertIn(noise_clean_url, rendered.text_body)
+        self.assertIn("https://forum.audiogames.net/post/1008974/#p1008974", rendered.text_body)
 
 
 if __name__ == "__main__":

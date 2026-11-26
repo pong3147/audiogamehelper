@@ -16,6 +16,15 @@ import requests
 class BaseFetcher(ABC):
     """Abstract HTML fetcher interface so HTTP transport can be swapped or mocked."""
 
+    def __enter__(self) -> BaseFetcher:
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Release any underlying transport resources."""
+
     @abstractmethod
     def fetch(self, url: str) -> str:
         """Fetch and return the HTML text for a given URL."""
@@ -213,6 +222,9 @@ class PlaywrightFetcher(BaseFetcher):
         self.cdp_url = raw_cdp.strip() or None
         self.timeout_ms = int(timeout_seconds * 1000)
         self._playwright_factory = playwright_factory
+        self._active_pw_cm: Any = None
+        self._active_browser: Any = None
+        self._active_context: Any = None
         self._limiter = _PoliteRateLimiter(
             min_delay_seconds=min_delay_seconds,
             max_delay_seconds=max_delay_seconds,
@@ -220,6 +232,53 @@ class PlaywrightFetcher(BaseFetcher):
             monotonic_fn=monotonic_fn,
             rng=rng,
         )
+
+    def _create_pw_cm(self) -> Any:
+        if self._playwright_factory is not None:
+            return self._playwright_factory()
+        from playwright.sync_api import sync_playwright
+
+        return sync_playwright()
+
+    def __enter__(self) -> PlaywrightFetcher:
+        if self._active_pw_cm is not None:
+            return self
+        pw_cm = self._create_pw_cm()
+        pw = pw_cm.__enter__()
+        self._active_pw_cm = pw_cm
+        try:
+            if self.cdp_url:
+                browser = pw.chromium.connect_over_cdp(self.cdp_url)
+                self._active_browser = browser
+                self._active_context = (
+                    browser.contexts[0] if browser.contexts else browser.new_context()
+                )
+            else:
+                self.user_data_dir.mkdir(parents=True, exist_ok=True)
+                self._active_context = pw.chromium.launch_persistent_context(
+                    user_data_dir=str(self.user_data_dir),
+                    channel=self.channel,
+                    headless=self.headless,
+                )
+        except Exception:
+            self.close()
+            raise
+        return self
+
+    def close(self) -> None:
+        """Close any persistent Playwright browser/context opened by __enter__."""
+        try:
+            if self._active_browser is not None:
+                self._active_browser.close()
+            elif self._active_context is not None:
+                self._active_context.close()
+        finally:
+            self._active_browser = None
+            self._active_context = None
+            if self._active_pw_cm is not None:
+                pw_cm = self._active_pw_cm
+                self._active_pw_cm = None
+                pw_cm.__exit__(None, None, None)
 
     def _read_page_html(self, page: Any, url: str) -> str:
         response = page.goto(
@@ -239,14 +298,16 @@ class PlaywrightFetcher(BaseFetcher):
     def fetch(self, url: str) -> str:
         self._limiter.wait_if_needed()
 
-        if self._playwright_factory is not None:
-            pw_cm = self._playwright_factory()
-        else:
-            from playwright.sync_api import sync_playwright
+        if self._active_context is not None:
+            page = self._active_context.new_page()
+            try:
+                html = self._read_page_html(page, url)
+            finally:
+                page.close()
+            self._limiter.mark_completed()
+            return html
 
-            pw_cm = sync_playwright()
-
-        with pw_cm as pw:
+        with self._create_pw_cm() as pw:
             if self.cdp_url:
                 browser = pw.chromium.connect_over_cdp(self.cdp_url)
                 try:

@@ -108,6 +108,45 @@ class TestSelectors(unittest.TestCase):
         self.assertEqual(posts[1].body_text, "Great game!")
         self.assertNotIn("My signature", posts[1].body_text)
 
+    def test_parse_oxygen_live_forum_listing_and_relative_topic_url(self) -> None:
+        oxygen_listing = """
+        <div class="main-forum">
+          <div id="topic61095" class="main-item odd sticky">
+            <div class="item-subject">
+              <h3><a href="/topic/61095/audio-truck-simulator/">Audio Truck Simulator</a></h3>
+            </div>
+            <ul class="item-info">
+              <li class="info-replies"><strong>12</strong> replies</li>
+              <li class="info-lastpost">
+                <a href="/post/1008974/#p1008974">Yesterday 16:20:29</a>
+                <cite>by jp</cite>
+              </li>
+            </ul>
+          </div>
+        </div>
+        """
+        ref = datetime(2026, 11, 27, 0, 0, 0, tzinfo=timezone.utc)
+        summaries = parse_forum_listing(
+            oxygen_listing,
+            forum_id=25,
+            base_url="https://forum.audiogames.net",
+            now=ref,
+        )
+
+        self.assertEqual(len(summaries), 1)
+        item = summaries[0]
+        self.assertEqual(item.topic_id, 61095)
+        self.assertTrue(item.is_sticky)
+        self.assertEqual(item.title, "Audio Truck Simulator")
+        self.assertEqual(item.reply_count, 12)
+        self.assertEqual(item.last_post_id, 1008974)
+        self.assertEqual(item.last_poster, "jp")
+        self.assertEqual(item.last_post_at_iso, "2026-11-26T16:20:29+00:00")
+        self.assertEqual(
+            item.topic_url,
+            "https://forum.audiogames.net/topic/61095/audio-truck-simulator/",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

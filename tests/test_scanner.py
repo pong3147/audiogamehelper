@@ -162,6 +162,54 @@ class TestForumScanner(unittest.TestCase):
             self.assertEqual(stored_after.last_seen_post_id, 5016)
             self.assertEqual(stored_after.op_last_edited, "2026-11-26 11:30:00")
 
+    def test_seeded_topic_first_update_does_not_false_positive_op_edit(self) -> None:
+        listing_updated = """
+        <html><body>
+          <div class="pagelink">Pages: <strong>1</strong></div>
+          <div id="vf" class="blocktable"><table><tbody>
+            <tr class="roweven">
+              <td class="tcl"><a href="viewtopic.php?id=501">Blind Quest RPG v1.3</a></td>
+              <td class="tc2">6</td>
+              <td class="tcr"><a href="viewtopic.php?pid=5016#p5016">2026-11-26 12:00:00</a> <span class="byuser">by DevAlex</span></td>
+            </tr>
+          </tbody></table></div>
+        </body></html>
+        """
+        fetcher = FixtureFetcher(
+            {
+                f"{BASE_URL}/viewforum.php?id=27": listing_updated,
+                f"{BASE_URL}/viewtopic.php?id=501": _fixture_text("topic_501_p1_edited.html"),
+                f"{BASE_URL}/viewtopic.php?id=501&p=3": _fixture_text("topic_501_p3.html"),
+            }
+        )
+
+        with StateDB(":memory:") as db:
+            db.update_forum_state(27, "2026-11-26T10:30:00+00:00", seeded=True)
+            db.upsert_topic(
+                topic_id=501,
+                forum_id=27,
+                title="Blind Quest RPG v1.2",
+                reply_count=2,
+                last_post_id=5012,
+                last_post_at="2026-11-26T10:00:00+00:00",
+                last_poster="KoreanGamer",
+                last_seen_post_id=5012,
+            )
+
+            scanner = ForumScanner(base_url=BASE_URL, fetcher=fetcher, db=db)
+            result = scanner.scan_forum(
+                27,
+                "New Releases Room",
+                now=datetime(2026, 11, 26, 12, 10, 0, tzinfo=timezone.utc),
+            )
+
+            self.assertEqual(len(result.scanned_topics), 1)
+            self.assertFalse(result.scanned_topics[0].op_edited)
+            stored_after = db.get_topic(501)
+            assert stored_after is not None
+            self.assertEqual(stored_after.op_last_edited, "2026-11-26 11:30:00")
+            self.assertIsNotNone(stored_after.op_content_hash)
+
 
 if __name__ == "__main__":
     unittest.main()

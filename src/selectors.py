@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 from bs4 import BeautifulSoup, Tag
 
@@ -181,6 +181,7 @@ def parse_forum_listing(
     html: str,
     forum_id: int,
     *,
+    base_url: Optional[str] = None,
     selectors: PunBBSelectors = DEFAULT_SELECTORS,
     now: Optional[datetime] = None,
 ) -> list[TopicSummary]:
@@ -223,6 +224,12 @@ def parse_forum_listing(
                 poster_text = poster_text[3:].strip()
             last_poster = poster_text or None
 
+        resolved_topic_url: Optional[str] = None
+        if href.startswith("http"):
+            resolved_topic_url = href
+        elif href.startswith("/") and base_url:
+            resolved_topic_url = urljoin(base_url.rstrip("/") + "/", href)
+
         results.append(
             TopicSummary(
                 topic_id=topic_id,
@@ -234,7 +241,7 @@ def parse_forum_listing(
                 last_post_at_iso=parse_forum_datetime(last_post_at_raw, now=now),
                 last_poster=last_poster,
                 is_sticky=is_sticky,
-                topic_url=href if href.startswith("http") else None,
+                topic_url=resolved_topic_url,
             )
         )
 
