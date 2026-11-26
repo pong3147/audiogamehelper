@@ -193,9 +193,10 @@ class ForumScanner:
         self,
         summary: TopicSummary,
         *,
+        is_seed_run: bool = False,
         now: Optional[datetime],
     ) -> ScannedTopic:
-        """Fetch page 1 (OP) and tail pages for a brand-new topic."""
+        """Fetch page 1 (OP) and at most the last tail page for a brand-new topic."""
         page1_html = self.fetcher.fetch(
             self.topic_page_url(summary.topic_id, 1, topic_url=summary.topic_url)
         )
@@ -210,21 +211,17 @@ class ForumScanner:
         op_post = page1_posts[0] if page1_posts else None
 
         collected_posts: list[PostItem] = list(page1_posts)
-        if total_pages > 1:
-            tail_posts: list[PostItem] = []
-            for page in range(total_pages, 1, -1):
-                html = self.fetcher.fetch(
-                    self.topic_page_url(summary.topic_id, page, topic_url=summary.topic_url)
-                )
-                posts = parse_topic_posts(
-                    html,
-                    summary.topic_id,
-                    page_number=page,
-                    selectors=self.selectors,
-                    now=now,
-                )
-                tail_posts.extend(posts)
-            tail_posts.sort(key=lambda p: p.post_id)
+        if not is_seed_run and total_pages > 1:
+            html = self.fetcher.fetch(
+                self.topic_page_url(summary.topic_id, total_pages, topic_url=summary.topic_url)
+            )
+            tail_posts = parse_topic_posts(
+                html,
+                summary.topic_id,
+                page_number=total_pages,
+                selectors=self.selectors,
+                now=now,
+            )
             seen_ids = {p.post_id for p in collected_posts}
             for post in tail_posts:
                 if post.post_id not in seen_ids:
@@ -232,7 +229,9 @@ class ForumScanner:
                     seen_ids.add(post.post_id)
 
         collected_posts.sort(key=lambda p: p.post_id)
-        max_post_id = max((p.post_id for p in collected_posts), default=summary.last_post_id or 0)
+        max_post_id = max(
+            [summary.last_post_id or 0, *(p.post_id for p in collected_posts)]
+        )
         first_new_id = collected_posts[0].post_id if collected_posts else summary.last_post_id
 
         self.db.upsert_topic(
@@ -374,7 +373,35 @@ class ForumScanner:
                 continue
 
             if status == "NEW":
-                scanned_topics.append(self._fetch_new_topic_details(summary, now=now))
+                if is_seed_run:
+                    self.db.upsert_topic(
+                        topic_id=summary.topic_id,
+                        forum_id=summary.forum_id,
+                        title=summary.title,
+                        reply_count=summary.reply_count,
+                        last_post_id=summary.last_post_id,
+                        last_post_at=summary.last_post_at_iso or summary.last_post_at_raw,
+                        last_poster=summary.last_poster,
+                        last_seen_post_id=summary.last_post_id or 0,
+                    )
+                    scanned_topics.append(
+                        ScannedTopic(
+                            status="NEW",
+                            summary=summary,
+                            op_post=None,
+                            op_edited=False,
+                            new_posts=[],
+                            total_pages=1,
+                            first_new_post_id=summary.last_post_id,
+                            previous_running_context="",
+                        )
+                    )
+                else:
+                    scanned_topics.append(
+                        self._fetch_new_topic_details(
+                            summary, is_seed_run=is_seed_run, now=now
+                        )
+                    )
             else:
                 assert stored is not None
                 scanned_topics.append(

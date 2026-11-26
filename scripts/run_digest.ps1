@@ -54,14 +54,17 @@ function Find-ChromeExecutable {
 
 function Test-CdpReady {
     param([string]$CdpBaseUrl)
-    try {
-        $verUrl = ($CdpBaseUrl.TrimEnd("/")) + "/json/version"
-        $null = Invoke-RestMethod -Uri $verUrl -Method Get -TimeoutSec 2
-        return $true
+    $normalized = $CdpBaseUrl.Replace("://localhost:", "://127.0.0.1:")
+    foreach ($candidate in @($normalized, $CdpBaseUrl) | Select-Object -Unique) {
+        try {
+            $verUrl = ($candidate.TrimEnd("/")) + "/json/version"
+            $null = Invoke-RestMethod -Uri $verUrl -Method Get -TimeoutSec 2
+            return $true
+        }
+        catch {
+        }
     }
-    catch {
-        return $false
-    }
+    return $false
 }
 
 try {
@@ -73,7 +76,7 @@ try {
         $env:FETCHER_TYPE = "playwright"
     }
     if (-not $env:PLAYWRIGHT_CDP_URL) {
-        $env:PLAYWRIGHT_CDP_URL = "http://localhost:9222"
+        $env:PLAYWRIGHT_CDP_URL = "http://127.0.0.1:9222"
     }
 
     if ($env:FETCHER_TYPE -eq "playwright" -and $env:PLAYWRIGHT_CDP_URL) {
@@ -83,8 +86,14 @@ try {
             New-Item -ItemType Directory -Path $chromeProfile -Force | Out-Null
 
             Write-Host "Starting minimized Chrome CDP session..."
+            $chromeArgs = @(
+                "--remote-debugging-port=9222",
+                "--user-data-dir=$chromeProfile",
+                "--no-first-run",
+                "--no-default-browser-check"
+            )
             $proc = Start-Process -FilePath $chromeExe `
-                -ArgumentList "--remote-debugging-port=9222", "--user-data-dir=`"$chromeProfile`"" `
+                -ArgumentList $chromeArgs `
                 -WindowStyle Minimized `
                 -PassThru
             $startedChromePid = $proc.Id
