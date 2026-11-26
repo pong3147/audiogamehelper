@@ -182,7 +182,7 @@ class ProxyApiFetcher(BaseFetcher):
 
 
 class PlaywrightFetcher(BaseFetcher):
-    """Playwright persistent-context fetcher for JS-rendered pages using local Edge/Chrome."""
+    """Playwright fetcher supporting CDP attachment or local persistent-context launch."""
 
     def __init__(
         self,
@@ -190,6 +190,7 @@ class PlaywrightFetcher(BaseFetcher):
         user_data_dir: str | Path = "data/browser_profile",
         headless: Optional[bool] = None,
         channel: Optional[str] = None,
+        cdp_url: Optional[str] = None,
         min_delay_seconds: float = 3.0,
         max_delay_seconds: float = 5.0,
         timeout_seconds: float = 30.0,
@@ -208,6 +209,8 @@ class PlaywrightFetcher(BaseFetcher):
                 "yes",
             }
         self.channel = channel or os.getenv("PLAYWRIGHT_CHANNEL", "msedge")
+        raw_cdp = cdp_url if cdp_url is not None else os.getenv("PLAYWRIGHT_CDP_URL", "")
+        self.cdp_url = raw_cdp.strip() or None
         self.timeout_ms = int(timeout_seconds * 1000)
         self._playwright_factory = playwright_factory
         self._limiter = _PoliteRateLimiter(
@@ -218,8 +221,22 @@ class PlaywrightFetcher(BaseFetcher):
             rng=rng,
         )
 
+    def _read_page_html(self, page: Any, url: str) -> str:
+        response = page.goto(
+            url,
+            wait_until="domcontentloaded",
+            timeout=self.timeout_ms,
+        )
+        status = response.status if response is not None else 200
+        title = (page.title() or "").strip().lower()
+        if status == 403 or "just a moment" in title:
+            raise RuntimeError(
+                f"Blocked by anti-bot challenge (status={status}, title={title!r}) for {url}. "
+                "Complete any human verification manually in a visible browser profile."
+            )
+        return page.content()
+
     def fetch(self, url: str) -> str:
-        self.user_data_dir.mkdir(parents=True, exist_ok=True)
         self._limiter.wait_if_needed()
 
         if self._playwright_factory is not None:
@@ -230,28 +247,29 @@ class PlaywrightFetcher(BaseFetcher):
             pw_cm = sync_playwright()
 
         with pw_cm as pw:
-            context = pw.chromium.launch_persistent_context(
-                user_data_dir=str(self.user_data_dir),
-                channel=self.channel,
-                headless=self.headless,
-            )
-            try:
-                page = context.pages[0] if context.pages else context.new_page()
-                response = page.goto(
-                    url,
-                    wait_until="domcontentloaded",
-                    timeout=self.timeout_ms,
+            if self.cdp_url:
+                browser = pw.chromium.connect_over_cdp(self.cdp_url)
+                try:
+                    context = browser.contexts[0] if browser.contexts else browser.new_context()
+                    page = context.new_page()
+                    try:
+                        html = self._read_page_html(page, url)
+                    finally:
+                        page.close()
+                finally:
+                    browser.close()
+            else:
+                self.user_data_dir.mkdir(parents=True, exist_ok=True)
+                context = pw.chromium.launch_persistent_context(
+                    user_data_dir=str(self.user_data_dir),
+                    channel=self.channel,
+                    headless=self.headless,
                 )
-                status = response.status if response is not None else 200
-                title = (page.title() or "").strip().lower()
-                if status == 403 or "just a moment" in title:
-                    raise RuntimeError(
-                        f"Blocked by anti-bot challenge (status={status}, title={title!r}) for {url}. "
-                        "Complete any human verification manually in a visible browser profile."
-                    )
-                html = page.content()
-            finally:
-                context.close()
+                try:
+                    page = context.pages[0] if context.pages else context.new_page()
+                    html = self._read_page_html(page, url)
+                finally:
+                    context.close()
 
         self._limiter.mark_completed()
         return html

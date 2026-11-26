@@ -187,6 +187,72 @@ class TestFetchers(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 blocked_fetcher.fetch("https://forum.audiogames.net/forum/25/new-releases-room/")
 
+    def test_playwright_fetcher_connects_over_cdp_when_env_set(self) -> None:
+        cdp_calls: list[str] = []
+        launch_calls: list[dict] = []
+
+        class _FakePage:
+            def __init__(self) -> None:
+                self.closed = False
+
+            def goto(self, url: str, wait_until: str = "domcontentloaded", timeout: int = 30000):
+                return SimpleNamespace(status=200)
+
+            def title(self) -> str:
+                return "New Releases Room"
+
+            def content(self) -> str:
+                return "<html><body>CDP OK</body></html>"
+
+            def close(self) -> None:
+                self.closed = True
+
+        fake_page = _FakePage()
+
+        class _FakeContext:
+            def new_page(self) -> _FakePage:
+                return fake_page
+
+        class _FakeBrowser:
+            def __init__(self) -> None:
+                self.contexts = [_FakeContext()]
+                self.closed = False
+
+            def close(self) -> None:
+                self.closed = True
+
+        fake_browser = _FakeBrowser()
+
+        class _FakePWCM:
+            def __enter__(self):
+                def connect_over_cdp(url: str) -> _FakeBrowser:
+                    cdp_calls.append(url)
+                    return fake_browser
+
+                def launch_persistent_context(**kwargs):
+                    launch_calls.append(kwargs)
+                    return None
+
+                return SimpleNamespace(
+                    chromium=SimpleNamespace(
+                        connect_over_cdp=connect_over_cdp,
+                        launch_persistent_context=launch_persistent_context,
+                    )
+                )
+
+            def __exit__(self, exc_type, exc_val, exc_tb):
+                return None
+
+        with patch.dict(os.environ, {"PLAYWRIGHT_CDP_URL": "http://localhost:9222"}):
+            fetcher = PlaywrightFetcher(playwright_factory=lambda: _FakePWCM())
+            html = fetcher.fetch("https://forum.audiogames.net/forum/25/new-releases-room/")
+
+        self.assertIn("CDP OK", html)
+        self.assertEqual(cdp_calls, ["http://localhost:9222"])
+        self.assertEqual(launch_calls, [])
+        self.assertTrue(fake_page.closed)
+        self.assertTrue(fake_browser.closed)
+
 
 if __name__ == "__main__":
     unittest.main()
