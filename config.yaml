@@ -1,0 +1,34 @@
+forum:
+  base_url: "https://forum.audiogames.net"
+  min_delay_seconds: 3.0
+  max_delay_seconds: 5.0
+  max_pages_per_forum: 3
+  timeout_seconds: 20
+  user_agent: "AudiogamesPersonalDigest/1.0 (Personal Accessibility Reader)"
+
+database:
+  path: "data/state.db"
+
+watchlist:
+  - "iOS"
+  - "RPG"
+  - "NVGT"
+  - "Korean"
+
+forums:
+  - id: 27
+    key: "new_releases"
+    name: "New Releases Room"
+    description: "신작 게임 출시 및 업데이트 소식"
+  - id: 32
+    key: "playtesting"
+    name: "Playtesting"
+    description: "베타 테스트 및 버그 피드백"
+  - id: 26
+    key: "developers"
+    name: "Developers Forum"
+    description: "게임 개발, 엔진, 접근성 API 논의"
+  - id: 1
+    key: "general"
+    name: "General Discussion"
+    description: "자유 주제 및 커뮤니티 화두"

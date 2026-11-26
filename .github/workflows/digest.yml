@@ -1,0 +1,67 @@
+name: Audiogames Accessibility Digest
+
+on:
+  schedule:
+    # KST 08:00, 20:00 (UTC 23:00, 11:00)
+    - cron: "0 23 * * *"
+    - cron: "0 11 * * *"
+  workflow_dispatch:
+    inputs:
+      seed_mode:
+        description: "최초 기준선 수집 전용 모드 (메일 미발송)"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+
+permissions:
+  contents: write
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run digest pipeline
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          DIGEST_FROM_EMAIL: ${{ secrets.DIGEST_FROM_EMAIL }}
+          DIGEST_TO_EMAIL: ${{ secrets.DIGEST_TO_EMAIL }}
+          SEED_MODE: ${{ github.event.inputs.seed_mode || 'false' }}
+        run: |
+          python -m src.main
+
+      - name: Commit and push updated SQLite state
+        run: |
+          mkdir -p data
+          if [ -f data/state.db ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add data/state.db
+            if ! git diff --cached --quiet; then
+              git commit -m "chore: update digest state [skip ci]"
+              git push
+            else
+              echo "No changes to data/state.db"
+            fi
+          fi
