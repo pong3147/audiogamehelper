@@ -181,6 +181,82 @@ class ProxyApiFetcher(BaseFetcher):
         return response.text
 
 
+class PlaywrightFetcher(BaseFetcher):
+    """Playwright persistent-context fetcher for JS-rendered pages using local Edge/Chrome."""
+
+    def __init__(
+        self,
+        *,
+        user_data_dir: str | Path = "data/browser_profile",
+        headless: Optional[bool] = None,
+        channel: Optional[str] = None,
+        min_delay_seconds: float = 3.0,
+        max_delay_seconds: float = 5.0,
+        timeout_seconds: float = 30.0,
+        playwright_factory: Optional[Callable[[], Any]] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        monotonic_fn: Callable[[], float] = time.monotonic,
+        rng: Optional[random.Random] = None,
+    ) -> None:
+        self.user_data_dir = Path(user_data_dir)
+        if headless is not None:
+            self.headless = headless
+        else:
+            self.headless = os.getenv("PLAYWRIGHT_HEADLESS", "false").strip().lower() in {
+                "1",
+                "true",
+                "yes",
+            }
+        self.channel = channel or os.getenv("PLAYWRIGHT_CHANNEL", "msedge")
+        self.timeout_ms = int(timeout_seconds * 1000)
+        self._playwright_factory = playwright_factory
+        self._limiter = _PoliteRateLimiter(
+            min_delay_seconds=min_delay_seconds,
+            max_delay_seconds=max_delay_seconds,
+            sleep_fn=sleep_fn,
+            monotonic_fn=monotonic_fn,
+            rng=rng,
+        )
+
+    def fetch(self, url: str) -> str:
+        self.user_data_dir.mkdir(parents=True, exist_ok=True)
+        self._limiter.wait_if_needed()
+
+        if self._playwright_factory is not None:
+            pw_cm = self._playwright_factory()
+        else:
+            from playwright.sync_api import sync_playwright
+
+            pw_cm = sync_playwright()
+
+        with pw_cm as pw:
+            context = pw.chromium.launch_persistent_context(
+                user_data_dir=str(self.user_data_dir),
+                channel=self.channel,
+                headless=self.headless,
+            )
+            try:
+                page = context.pages[0] if context.pages else context.new_page()
+                response = page.goto(
+                    url,
+                    wait_until="domcontentloaded",
+                    timeout=self.timeout_ms,
+                )
+                status = response.status if response is not None else 200
+                title = (page.title() or "").strip().lower()
+                if status == 403 or "just a moment" in title:
+                    raise RuntimeError(
+                        f"Blocked by anti-bot challenge (status={status}, title={title!r}) for {url}. "
+                        "Complete any human verification manually in a visible browser profile."
+                    )
+                html = page.content()
+            finally:
+                context.close()
+
+        self._limiter.mark_completed()
+        return html
+
+
 class FixtureFetcher(BaseFetcher):
     """In-memory or file-backed fetcher for deterministic tests and offline runs."""
 
@@ -227,6 +303,12 @@ def create_fetcher(
             max_delay_seconds=max_delay_seconds,
             timeout_seconds=max(timeout_seconds, 30.0),
         )
+    if selected == "playwright":
+        return PlaywrightFetcher(
+            min_delay_seconds=min_delay_seconds,
+            max_delay_seconds=max_delay_seconds,
+            timeout_seconds=max(timeout_seconds, 30.0),
+        )
     raise ValueError(
-        f"Unsupported FETCHER_TYPE: {selected!r}. Expected 'curl_cffi', 'requests', or 'proxy_api'."
+        f"Unsupported FETCHER_TYPE: {selected!r}. Expected 'curl_cffi', 'requests', 'proxy_api', or 'playwright'."
     )

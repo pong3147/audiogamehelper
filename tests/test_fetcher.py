@@ -2,12 +2,16 @@
 
 import os
 import random
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from src.fetcher import (
     CurlCffiFetcher,
     FixtureFetcher,
+    PlaywrightFetcher,
     PoliteHttpFetcher,
     ProxyApiFetcher,
     create_fetcher,
@@ -110,6 +114,78 @@ class TestFetchers(unittest.TestCase):
             {"FETCHER_TYPE": "proxy_api", "FETCH_PROXY_URL": "https://gateway.example.com/fetch"},
         ):
             self.assertIsInstance(create_fetcher(), ProxyApiFetcher)
+
+        with patch.dict(os.environ, {"FETCHER_TYPE": "playwright", "PLAYWRIGHT_HEADLESS": "false"}):
+            pw_fetcher = create_fetcher()
+            self.assertIsInstance(pw_fetcher, PlaywrightFetcher)
+            assert isinstance(pw_fetcher, PlaywrightFetcher)
+            self.assertFalse(pw_fetcher.headless)
+
+    def test_playwright_fetcher_uses_persistent_context_and_blocks_on_challenge(self) -> None:
+        launch_calls: list[dict] = []
+
+        class _FakePage:
+            def __init__(self, status: int, title: str, html: str) -> None:
+                self._status = status
+                self._title = title
+                self._html = html
+
+            def goto(self, url: str, wait_until: str = "domcontentloaded", timeout: int = 30000):
+                return SimpleNamespace(status=self._status)
+
+            def title(self) -> str:
+                return self._title
+
+            def content(self) -> str:
+                return self._html
+
+        class _FakeContext:
+            def __init__(self, page: _FakePage) -> None:
+                self.pages = [page]
+                self.closed = False
+
+            def close(self) -> None:
+                self.closed = True
+
+        def make_factory(status: int, title: str, html: str):
+            class _FakePWCM:
+                def __enter__(self):
+                    page = _FakePage(status, title, html)
+                    ctx = _FakeContext(page)
+
+                    def launch_persistent_context(**kwargs):
+                        launch_calls.append(kwargs)
+                        return ctx
+
+                    return SimpleNamespace(
+                        chromium=SimpleNamespace(launch_persistent_context=launch_persistent_context)
+                    )
+
+                def __exit__(self, exc_type, exc_val, exc_tb):
+                    return None
+
+            return lambda: _FakePWCM()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            profile_dir = Path(tmpdir) / "browser_profile"
+            fetcher = PlaywrightFetcher(
+                user_data_dir=profile_dir,
+                headless=False,
+                channel="msedge",
+                playwright_factory=make_factory(200, "New Releases Room", "<html><body>OK</body></html>"),
+            )
+            html = fetcher.fetch("https://forum.audiogames.net/forum/25/new-releases-room/")
+            self.assertIn("OK", html)
+            self.assertEqual(launch_calls[0]["channel"], "msedge")
+            self.assertFalse(launch_calls[0]["headless"])
+            self.assertEqual(launch_calls[0]["user_data_dir"], str(profile_dir))
+
+            blocked_fetcher = PlaywrightFetcher(
+                user_data_dir=profile_dir,
+                playwright_factory=make_factory(403, "Just a moment...", "<html>Challenge</html>"),
+            )
+            with self.assertRaises(RuntimeError):
+                blocked_fetcher.fetch("https://forum.audiogames.net/forum/25/new-releases-room/")
 
 
 if __name__ == "__main__":
