@@ -85,8 +85,9 @@ try {
             $chromeProfile = Join-Path $ProjectRoot "data\chrome_cdp"
             New-Item -ItemType Directory -Path $chromeProfile -Force | Out-Null
 
-            Write-Host "Starting minimized Chrome CDP session..."
+            Write-Host "Starting headless Chrome CDP session (no focus stealing)..."
             $chromeArgs = @(
+                "--headless=new",
                 "--remote-debugging-port=9222",
                 "--user-data-dir=$chromeProfile",
                 "--no-first-run",
@@ -94,7 +95,7 @@ try {
             )
             $proc = Start-Process -FilePath $chromeExe `
                 -ArgumentList $chromeArgs `
-                -WindowStyle Minimized `
+                -WindowStyle Hidden `
                 -PassThru
             $startedChromePid = $proc.Id
             Write-Host "Started Chrome PID: $startedChromePid"
