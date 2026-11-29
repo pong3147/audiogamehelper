@@ -34,10 +34,11 @@ def build_mime_message(
     attachments: Optional[list[Path]] = None,
 ) -> EmailMessage:
     """Create an EmailMessage containing plain-text and HTML alternatives."""
+    normalized_to = ", ".join(addr.strip() for addr in to_email.split(",") if addr.strip())
     msg = EmailMessage()
     msg["Subject"] = digest.subject
     msg["From"] = from_email
-    msg["To"] = to_email
+    msg["To"] = normalized_to
     msg.set_content(digest.text_body, subtype="plain", charset="utf-8")
     msg.add_alternative(digest.html_body, subtype="html", charset="utf-8")
 

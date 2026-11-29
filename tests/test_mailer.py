@@ -25,6 +25,20 @@ class TestMailer(unittest.TestCase):
         self.assertIn("text/plain", content_types)
         self.assertIn("text/html", content_types)
 
+    def test_build_mime_message_normalizes_multiple_recipients(self) -> None:
+        digest = RenderedDigest(
+            subject="Multi",
+            html_body="<p>Hi</p>",
+            text_body="Hi",
+            audio_script_text="Hi",
+        )
+        msg = build_mime_message(
+            from_email="sender@example.com",
+            to_email="reader1@example.com, reader2@example.com ",
+            digest=digest,
+        )
+        self.assertEqual(msg["To"], "reader1@example.com, reader2@example.com")
+
     def test_memory_mailer_records_sent_digests(self) -> None:
         mailer = MemoryMailer()
         digest = RenderedDigest(
