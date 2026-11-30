@@ -1,6 +1,7 @@
 .env
 __pycache__/
 *.py[cod]
+*.bak*
 .pytest_cache/
 .venv/
 venv/

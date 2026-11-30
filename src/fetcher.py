@@ -225,6 +225,7 @@ class PlaywrightFetcher(BaseFetcher):
         self._active_pw_cm: Any = None
         self._active_browser: Any = None
         self._active_context: Any = None
+        self._active_page: Any = None
         self._limiter = _PoliteRateLimiter(
             min_delay_seconds=min_delay_seconds,
             max_delay_seconds=max_delay_seconds,
@@ -275,6 +276,7 @@ class PlaywrightFetcher(BaseFetcher):
         finally:
             self._active_browser = None
             self._active_context = None
+            self._active_page = None
             if self._active_pw_cm is not None:
                 pw_cm = self._active_pw_cm
                 self._active_pw_cm = None
@@ -288,7 +290,21 @@ class PlaywrightFetcher(BaseFetcher):
         )
         status = response.status if response is not None else 200
         title = (page.title() or "").strip().lower()
-        if status == 403 or "just a moment" in title:
+
+        page_ready = False
+        if hasattr(page, "wait_for_function"):
+            try:
+                page.wait_for_function(
+                    "() => { const t = (document.title || '').toLowerCase(); return t && !t.includes('just a moment') && !t.includes('잠시만 기다리십시오') && document.body && document.body.innerText.trim().length > 300; }",
+                    timeout=15000,
+                )
+                page_ready = True
+            except Exception:
+                page_ready = False
+
+        title = (page.title() or "").strip().lower()
+        is_challenge_title = ("just a moment" in title) or ("잠시만 기다리십시오" in title)
+        if is_challenge_title or (not page_ready and status == 403):
             raise RuntimeError(
                 f"Blocked by anti-bot challenge (status={status}, title={title!r}) for {url}. "
                 "Complete any human verification manually in a visible browser profile."
@@ -299,11 +315,16 @@ class PlaywrightFetcher(BaseFetcher):
         self._limiter.wait_if_needed()
 
         if self._active_context is not None:
-            page = self._active_context.new_page()
-            try:
-                html = self._read_page_html(page, url)
-            finally:
-                page.close()
+            is_closed = (
+                self._active_page is None
+                or (hasattr(self._active_page, "is_closed") and self._active_page.is_closed())
+            )
+            if is_closed:
+                existing_pages = getattr(self._active_context, "pages", None) or []
+                self._active_page = (
+                    existing_pages[0] if existing_pages else self._active_context.new_page()
+                )
+            html = self._read_page_html(self._active_page, url)
             self._limiter.mark_completed()
             return html
 

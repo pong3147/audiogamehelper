@@ -1,6 +1,7 @@
 param(
     [switch]$Seed,
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$Minimized
 )
 
 $ErrorActionPreference = "Stop"
@@ -13,6 +14,34 @@ $LogFile = Join-Path $LogDir ("digest_{0}.log" -f (Get-Date -Format "yyyyMMdd"))
 
 Start-Transcript -Path $LogFile -Append | Out-Null
 $startedChromePid = $null
+
+try {
+    if (-not ("FocusHelper" -as [type])) {
+        Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class FocusHelper {
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+}
+"@
+    }
+}
+catch {
+}
+
+function Restore-UserFocus {
+    param([IntPtr]$Hwnd)
+    if ($Hwnd -ne [IntPtr]::Zero -and ("FocusHelper" -as [type])) {
+        try {
+            [FocusHelper]::SetForegroundWindow($Hwnd) | Out-Null
+        }
+        catch {
+        }
+    }
+}
 
 function Load-DotEnv {
     param([string]$EnvPath)
@@ -70,6 +99,11 @@ function Test-CdpReady {
 try {
     Write-Host ("[{0}] Starting Audiogames Digest run..." -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"))
 
+    $prevHwnd = [IntPtr]::Zero
+    if ("FocusHelper" -as [type]) {
+        $prevHwnd = [FocusHelper]::GetForegroundWindow()
+    }
+
     Load-DotEnv (Join-Path $ProjectRoot ".env")
 
     if (-not $env:FETCHER_TYPE) {
@@ -85,20 +119,25 @@ try {
             $chromeProfile = Join-Path $ProjectRoot "data\chrome_cdp"
             New-Item -ItemType Directory -Path $chromeProfile -Force | Out-Null
 
-            Write-Host "Starting headless Chrome CDP session (no focus stealing)..."
+            $warmupUrl = "https://forum.audiogames.net/forum/25/new-releases-room/"
+            $winStyle = if ($Minimized) { "Minimized" } else { "Normal" }
+            Write-Host "Starting Chrome CDP session ($winStyle) with warmup URL..."
             $chromeArgs = @(
-                "--headless=new",
                 "--remote-debugging-port=9222",
                 "--user-data-dir=$chromeProfile",
                 "--no-first-run",
-                "--no-default-browser-check"
+                "--no-default-browser-check",
+                $warmupUrl
             )
             $proc = Start-Process -FilePath $chromeExe `
                 -ArgumentList $chromeArgs `
-                -WindowStyle Hidden `
+                -WindowStyle $winStyle `
                 -PassThru
             $startedChromePid = $proc.Id
             Write-Host "Started Chrome PID: $startedChromePid"
+
+            Start-Sleep -Seconds 1
+            Restore-UserFocus -Hwnd $prevHwnd
 
             $ready = $false
             for ($i = 0; $i -lt 15; $i++) {
@@ -111,7 +150,9 @@ try {
             if (-not $ready) {
                 throw "Timed out waiting 15s for Chrome CDP at $($env:PLAYWRIGHT_CDP_URL)."
             }
-            Write-Host "Chrome CDP endpoint is ready."
+            Write-Host "Chrome CDP endpoint is ready. Waiting 8s for initial page warmup..."
+            Start-Sleep -Seconds 8
+            Restore-UserFocus -Hwnd $prevHwnd
         }
         else {
             Write-Host "Using existing Chrome CDP session at $($env:PLAYWRIGHT_CDP_URL)."

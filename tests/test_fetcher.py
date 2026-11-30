@@ -317,7 +317,7 @@ class TestFetchers(unittest.TestCase):
         self.assertIn("new-releases-room", html1)
         self.assertIn("play-testing", html2)
         self.assertEqual(len(cdp_calls), 1)
-        self.assertEqual(len(created_pages), 2)
+        self.assertEqual(len(created_pages), 1)
         self.assertTrue(fake_browser.closed)
 
 
